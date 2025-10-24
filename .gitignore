@@ -1,0 +1,7 @@
+__pycache__/
+venv
+vaultspeed_sdk_overview.md
+*.yaml
+*.csv
+vaultspeed_credentials.enc
+vaultspeed_key.key
