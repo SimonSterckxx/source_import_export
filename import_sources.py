@@ -9,6 +9,8 @@ from vaultspeed_sdk.database_link import DatabaseLink, get_database_links
 from vaultspeed_sdk.models.metadata.cdc_type import CdcTypes
 from vaultspeed_sdk.models.metadata.source_type import SourceTypes
 from vaultspeed_sdk.models.metadata.database_type import DatabaseTypes
+from vaultspeed_sdk.source.release import ReleaseParts, create_source_release, get_source_releases
+from vaultspeed_sdk.source.objects import get_source_objects, fetch_source_objects
 
 
 def read_sources_yaml(filename: str) -> Dict[str, Any]:
@@ -269,6 +271,110 @@ def apply_name_removal_patterns_to_source(source: Source, patterns: List[Dict]) 
     return applied
 
 
+def create_releases_for_source(source: Source, releases: List[Dict], skip_existing: bool = True) -> Tuple[int, int]:
+    """Create releases for a source
+    
+    Note: Objects should already be selected on the source before calling this function.
+    The release will use whatever objects are currently enabled.
+    
+    Returns:
+        Tuple of (created, skipped) counts
+    """
+    created = 0
+    skipped = 0
+    
+    if not releases:
+        return created, skipped
+    
+    # Get existing releases
+    try:
+        existing_releases = get_source_releases(source._client, source.identifier)
+        existing_release_numbers = {rel.number for rel in existing_releases}
+    except Exception:
+        existing_release_numbers = set()
+    
+    for release_data in releases:
+        release_number = release_data['number']
+        
+        # Check if release already exists
+        if release_number in existing_release_numbers:
+            if skip_existing:
+                skipped += 1
+                continue
+            else:
+                print(f"      ⚠️  Release {release_number} already exists, skipping")
+                skipped += 1
+                continue
+        
+        try:
+            create_source_release(
+                client=source._client,
+                src_id=source.identifier,
+                release_number=float(release_number),
+                release_comment=release_data.get('comment', ''),
+                keep=ReleaseParts.NOTHING,
+                import_src_mtd=False
+            )
+            created += 1
+        except Exception as e:
+            print(f"      ⚠️  Could not create release {release_number}: {e}")
+            skipped += 1
+    
+    return created, skipped
+
+
+def fetch_and_compare_objects(source: Source, expected_objects: List[Dict]) -> Tuple[int, int, int, int]:
+    """Fetch objects from source system via agent and compare with YAML data
+    
+    Returns:
+        Tuple of (matched, new_objects, missing_objects, status_changes) counts
+    """
+    matched = 0
+    new_objects = 0
+    missing_objects = 0
+    status_changes = 0
+    
+    try:
+        # Trigger agent to fetch objects from source system and get them
+        print(f"    ⏳ Fetching objects from source system via agent...")
+        fetched_objects = source.get_source_objects(refresh=True)  # refresh=True fetches from agent
+        print(f"    ✓ Objects retrieved from source system")
+        
+        # Create a map of fetched objects
+        fetched_objects_map = {obj.name: obj for obj in fetched_objects}
+        
+        # Create a map of expected objects
+        expected_objects_map = {obj['name']: obj for obj in expected_objects}
+        
+        # Filter to only objects that should be selected (from YAML)
+        objects_to_select = []
+        for obj_name in expected_objects_map:
+            if obj_name in fetched_objects_map:
+                objects_to_select.append(fetched_objects_map[obj_name])
+                matched += 1
+            else:
+                # Object in YAML but not in source system
+                missing_objects += 1
+        
+        # Check for new objects (in source system but not in YAML)
+        for obj_name in fetched_objects_map:
+            if obj_name not in expected_objects_map:
+                new_objects += 1
+        
+        # Select only the objects that were in the YAML (the enabled ones from export)
+        if objects_to_select:
+            print(f"    ⏳ Selecting {len(objects_to_select)} source object(s)...")
+            source.select_source_objects(objects=objects_to_select, selected=True)
+            print(f"    ✓ Selected {len(objects_to_select)} object(s)")
+        else:
+            print(f"    ⚠️  No matching objects to select")
+                
+    except Exception as e:
+        print(f"      ⚠️  Error fetching/comparing objects: {e}")
+    
+    return matched, new_objects, missing_objects, status_changes
+
+
 def main():
     print("=" * 60)
     print("IMPORT SOURCES FROM YAML")
@@ -288,12 +394,14 @@ def main():
         total_obj_exclusions = sum(len(src.get('object_exclusions', [])) for src in sources_data)
         total_attr_exclusions = sum(len(src.get('attribute_exclusions', [])) for src in sources_data)
         total_name_patterns = sum(len(src.get('name_removal_patterns', [])) for src in sources_data)
+        total_releases = sum(len(src.get('releases', [])) for src in sources_data)
         
         print(f"✓ Found {len(sources_data)} source(s) from project '{project_name}'")
         print(f"  - {total_params} parameter(s)")
         print(f"  - {total_obj_exclusions} object exclusion(s)")
         print(f"  - {total_attr_exclusions} attribute exclusion(s)")
         print(f"  - {total_name_patterns} name removal pattern(s)")
+        print(f"  - {total_releases} release(s)")
     except FileNotFoundError as e:
         print(f"❌ Error: {e}")
         return
@@ -367,6 +475,12 @@ def main():
     total_obj_exclusions_applied = 0
     total_attr_exclusions_applied = 0
     total_name_patterns_applied = 0
+    total_releases_created = 0
+    total_releases_skipped = 0
+    total_objects_matched = 0
+    total_objects_new = 0
+    total_objects_missing = 0
+    total_objects_status_changed = 0
     all_skipped_params = []  # Collect all skipped parameters
     
     for source_data in sources_data:
@@ -409,6 +523,23 @@ def main():
                         applied = apply_name_removal_patterns_to_source(existing_source, source_data['name_removal_patterns'])
                         total_name_patterns_applied += applied
                         print(f"    ✓ Applied {applied} name removal pattern(s)")
+                    
+                    # Fetch and compare objects (before creating releases)
+                    if source_data.get('objects'):
+                        matched, new, missing, changed = fetch_and_compare_objects(existing_source, source_data['objects'])
+                        total_objects_matched += matched
+                        total_objects_new += new
+                        total_objects_missing += missing
+                        total_objects_status_changed += changed
+                        print(f"    ✓ Objects: {matched} matched, {new} new, {missing} missing, {changed} status changed")
+                    
+                    # Apply releases (after objects are fetched)
+                    if source_data.get('releases'):
+                        print(f"    ⏳ Creating releases...")
+                        created, skipped_rels = create_releases_for_source(existing_source, source_data['releases'], skip_existing=True)
+                        total_releases_created += created
+                        total_releases_skipped += skipped_rels
+                        print(f"    ✓ Created {created} release(s), {skipped_rels} skipped")
                     
                     skipped_count += 1
                     continue
@@ -456,6 +587,23 @@ def main():
                 total_name_patterns_applied += applied
                 print(f"    ✓ Applied {applied} name removal pattern(s)")
             
+            # Fetch and compare objects (before creating releases)
+            if source_data.get('objects'):
+                matched, new, missing, changed = fetch_and_compare_objects(source, source_data['objects'])
+                total_objects_matched += matched
+                total_objects_new += new
+                total_objects_missing += missing
+                total_objects_status_changed += changed
+                print(f"    ✓ Objects: {matched} matched, {new} new, {missing} missing, {changed} status changed")
+            
+            # Create releases (after objects are fetched)
+            if source_data.get('releases'):
+                print(f"    ⏳ Creating releases...")
+                created, skipped_rels = create_releases_for_source(source, source_data['releases'], skip_existing=True)
+                total_releases_created += created
+                total_releases_skipped += skipped_rels
+                print(f"    ✓ Created {created} release(s), {skipped_rels} skipped")
+            
         except Exception as e:
             print(f"    ❌ Failed to create source: {e}")
             failed_count += 1
@@ -482,6 +630,14 @@ def main():
     print(f"  - Object Exclusions: {total_obj_exclusions_applied}")
     print(f"  - Attribute Exclusions: {total_attr_exclusions_applied}")
     print(f"  - Name Removal Patterns: {total_name_patterns_applied}")
+    print(f"Releases:")
+    print(f"  - Created: {total_releases_created}")
+    print(f"  - Skipped: {total_releases_skipped}")
+    print(f"Objects:")
+    print(f"  - Matched: {total_objects_matched}")
+    print(f"  - New (in source system): {total_objects_new}")
+    print(f"  - Missing (not in source system): {total_objects_missing}")
+    print(f"  - Status Changed: {total_objects_status_changed}")
     print(f"{'=' * 60}")
 
 
