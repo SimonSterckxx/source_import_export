@@ -47,12 +47,16 @@ def create_source_from_data(client: Client, project: Project, source_data: Dict,
     src_type = parse_enum(SourceTypes, source_data['source_type'])
     database_type = parse_enum(DatabaseTypes, source_data['database_type'])
     
-    # Get database link
-    db_link_name = source_data['database_link']
-    db_link = db_link_map.get(db_link_name)
+    # Get database link (optional for file-based sources)
+    db_link_name = source_data.get('database_link')
+    db_link = None
     
-    if not db_link:
-        raise ValueError(f"Database link '{db_link_name}' not found")
+    if db_link_name:
+        db_link = db_link_map.get(db_link_name)
+        if not db_link:
+            raise ValueError(f"Database link '{db_link_name}' not found")
+    else:
+        print(f"    ℹ️  No database link (file-based source)")
     
     if not cdc_type:
         raise ValueError(f"Invalid CDC type: {source_data['cdc_type']}")
@@ -63,7 +67,7 @@ def create_source_from_data(client: Client, project: Project, source_data: Dict,
     if not database_type:
         raise ValueError(f"Invalid database type: {source_data['database_type']}")
     
-    # Create source
+    # Create source (database_link can be None for file-based sources)
     source = project.create_source(
         name=source_data['source_name'],
         short_name=source_data['short_name'],

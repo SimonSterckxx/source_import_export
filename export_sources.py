@@ -26,28 +26,35 @@ def export_sources_to_yaml(sources: List[Source], project_name: str, filename: s
     total_name_patterns = 0
     total_releases = 0
     total_objects = 0
+    skipped_sources = 0
     
     for source in sources:
         print(f"  📦 Processing: {source.name}")
         
-        source_data: Dict[str, Any] = {
-            'source_name': source.name,
-            'short_name': source.short_name,
-            'bk_name': source.bk_name,
-            'record_name': source.record_name,
-            'physical_schema': source.physical_schema,
-            'cdc_type': source.cdc_type.value if hasattr(source.cdc_type, 'value') else str(source.cdc_type),
-            'source_type': source.src_type.value if hasattr(source.src_type, 'value') else str(source.src_type),
-            'database_type': source.database_type.value if hasattr(source.database_type, 'value') else str(source.database_type),
-            'build_flag': source.build_flag,
-            'database_link': source.database_link.name if source.database_link else '',
-            'parameters': [],
-            'object_exclusions': [],
-            'attribute_exclusions': [],
-            'name_removal_patterns': [],
-            'releases': [],
-            'objects': [],
-        }
+        try:
+            source_data: Dict[str, Any] = {
+                'source_name': source.name,
+                'short_name': source.short_name,
+                'bk_name': source.bk_name,
+                'record_name': source.record_name,
+                'physical_schema': source.physical_schema,
+                'cdc_type': source.cdc_type.value if hasattr(source.cdc_type, 'value') else str(source.cdc_type),
+                'source_type': source.src_type.value if hasattr(source.src_type, 'value') else str(source.src_type),
+                'database_type': source.database_type.value if hasattr(source.database_type, 'value') else str(source.database_type),
+                'build_flag': source.build_flag,
+                'database_link': source.database_link.name if source.database_link else None,
+                'parameters': [],
+                'object_exclusions': [],
+                'attribute_exclusions': [],
+                'name_removal_patterns': [],
+                'releases': [],
+                'objects': [],
+            }
+        except Exception as e:
+            print(f"    ❌ Failed to read source properties: {e}")
+            print(f"    ⏭️  Skipping this source")
+            skipped_sources += 1
+            continue
         
         # Export parameters
         try:
@@ -123,17 +130,19 @@ def export_sources_to_yaml(sources: List[Source], project_name: str, filename: s
             print(f"    ⚠️  Could not fetch objects: {e}")
             selected_object_names = []
         
-        # Export releases
+        # Export only the last release
         try:
             releases = get_source_releases(source._client, source.identifier)
-            for release in releases:
+            if releases:
+                # Get the last release (most recent)
+                last_release = releases[-1]
                 release_info = {
-                    'number': release.number,
-                    'comment': release.comment,
-                    'date': release.date.isoformat() if release.date else None,
-                    'saved': release.saved,
-                    'locked': release.locked,
-                    'hidden': release.hidden,
+                    'number': last_release.number,
+                    'comment': last_release.comment,
+                    'date': last_release.date.isoformat() if last_release.date else None,
+                    'saved': last_release.saved,
+                    'locked': last_release.locked,
+                    'hidden': last_release.hidden,
                     'selected_objects': selected_object_names.copy()  # Use the enabled objects
                 }
                 
@@ -149,7 +158,7 @@ def export_sources_to_yaml(sources: List[Source], project_name: str, filename: s
         yaml.dump(export_data, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
     
     print(f"\n✓ Exported to {filename}:")
-    print(f"  - {len(sources)} source(s)")
+    print(f"  - {len(sources)} source(s) ({skipped_sources} skipped)")
     print(f"  - {total_params} parameters ({changed_params} changed)")
     print(f"  - {total_obj_exclusions} object exclusion pattern(s)")
     print(f"  - {total_attr_exclusions} attribute exclusion pattern(s)")
@@ -180,16 +189,57 @@ def main():
         print("No projects found")
         return
     
-    project_idx = int(input(f"\nSelect project (1-{len(projects)}): ")) - 1
+    project_idx = int(input(f"\nSelect project (1-{len(projects)}): ").strip() or "0") - 1
+    if project_idx < 0 or project_idx >= len(projects):
+        print("Invalid project selection")
+        return
     selected_project = projects[project_idx]
     
     print(f"\n⏳ Fetching sources from project '{selected_project.name}'...")
     
     # Get sources for the selected project
-    sources = get_sources(client, selected_project.identifier)
+    # Try bulk fetch first, if it fails due to None database links, fetch manually
+    try:
+        sources = get_sources(client, selected_project.identifier)
+    except Exception as e:
+        print(f"⚠️  Bulk fetch failed: {str(e)[:100]}...")
+        
+        # Fetch sources manually from API and filter out those with None database links
+        print(f"⚠️  Attempting to fetch sources individually (skipping those without database links)...")
+        try:
+            # Use client.get_where to get sources for this project only
+            response = client.get_where(url="sources", key="project_id", value=selected_project.identifier, check=False)
+            raw_sources = response.json() if response else []
+            
+            sources = []
+            skipped_count = 0
+            for raw_src in raw_sources:
+                # Check if database_link_id is None
+                if raw_src.get('database_link_id') is None:
+                    print(f"    ⏭️  Skipping '{raw_src.get('src_name', 'Unknown')}' (no database link)")
+                    skipped_count += 1
+                    continue
+                
+                # Try to create Source object for this source
+                try:
+                    from vaultspeed_sdk.source.source import Source
+                    # Manually parse the source using SDK's internal function
+                    from vaultspeed_sdk.source.source import _parse_source
+                    source = _parse_source(client, raw_src)
+                    sources.append(source)
+                except Exception as parse_error:
+                    print(f"    ⚠️  Failed to parse '{raw_src.get('src_name', 'Unknown')}': {parse_error}")
+                    skipped_count += 1
+            
+            if skipped_count > 0:
+                print(f"✓ Loaded {len(sources)} source(s), skipped {skipped_count} source(s) with issues")
+            
+        except Exception as manual_error:
+            print(f"❌ Manual fetch also failed: {manual_error}")
+            return
     
     if not sources:
-        print(f"No sources found in project '{selected_project.name}'")
+        print(f"No valid sources found in project '{selected_project.name}'")
         return
     
     print(f"✓ Found {len(sources)} source(s)")
