@@ -3,7 +3,7 @@ import csv
 from typing import Dict, List, Tuple, Any
 from auth import prompt_credentials, save_credentials
 from vaultspeed_sdk.client import Client, UserPasswordAuthentication
-from vaultspeed_sdk.project import Project, get_projects
+from vaultspeed_sdk.project import Project, get_projects, create_project
 from vaultspeed_sdk.source.source import Source, get_sources
 from vaultspeed_sdk.database_link import DatabaseLink, get_database_links
 from vaultspeed_sdk.models.metadata.cdc_type import CdcTypes
@@ -11,6 +11,123 @@ from vaultspeed_sdk.models.metadata.source_type import SourceTypes
 from vaultspeed_sdk.models.metadata.database_type import DatabaseTypes
 from vaultspeed_sdk.source.release import ReleaseParts, create_source_release, get_source_releases
 from vaultspeed_sdk.source.objects import get_source_objects, fetch_source_objects
+
+
+def read_project_yaml(filename: str) -> Dict[str, Any]:
+    """Read project from YAML file"""
+    with open(filename, 'r', encoding='utf-8') as f:
+        data = yaml.safe_load(f)
+    return data
+
+
+def apply_parameters_to_project(project: Project, parameters: List[Dict]) -> Tuple[int, int, int]:
+    """Apply parameters to a project with multiple passes to handle dependencies
+    
+    Returns:
+        Tuple of (applied, skipped, unchanged) counts
+    """
+    applied = 0
+    skipped = 0
+    unchanged = 0
+    max_passes = 5  # Maximum number of passes to try
+    
+    try:
+        # Get project parameters
+        project_params = project.parameters
+        
+        # Track which parameters still need to be set
+        pending_params = []
+        for param_data in parameters:
+            param_name = param_data['name']
+            
+            # Skip if parameter doesn't exist in project
+            if param_name not in project_params:
+                print(f"    ⚠️  Parameter '{param_name}' not found in project")
+                skipped += 1
+                continue
+            
+            # Check if parameter value is different from current value
+            param = project_params[param_name]
+            param_value = str(param_data['value']) if param_data['value'] is not None else ''
+            current_value = str(param.value) if hasattr(param, 'value') and param.value is not None else ''
+            overwrite_lock = param_data.get('overwrite_lock', False)
+            
+            # Only add to pending if the value is different or overwrite_lock status differs
+            if current_value != param_value or param.overwrite_lock != overwrite_lock:
+                pending_params.append(param_data)
+            else:
+                unchanged += 1
+        
+        # Make multiple passes to handle parameter dependencies
+        for pass_num in range(1, max_passes + 1):
+            if not pending_params:
+                break
+                
+            still_pending = []
+            applied_this_pass = 0
+            
+            for param_data in pending_params:
+                param_name = param_data['name']
+                param_value = str(param_data['value']) if param_data['value'] is not None else ''
+                overwrite_lock = param_data.get('overwrite_lock', False)
+                param = project_params[param_name]
+                
+                try:
+                    # Apply the value if overwrite_lock is True in the YAML
+                    if overwrite_lock:
+                        param.value = param_value
+                    else:
+                        # Reset to default (remove override)
+                        if param.overwrite_lock:
+                            param.reset_value()
+                    
+                    applied += 1
+                    applied_this_pass += 1
+                except Exception as e:
+                    # If it failed, add to still_pending for next pass
+                    error_msg = str(e)
+                    if "not available" in error_msg or "cannot be changed" in error_msg:
+                        # This is a dependency issue, might work in next pass
+                        still_pending.append(param_data)
+                    else:
+                        # Other error, log it and skip permanently
+                        print(f"    ⚠️  Could not set parameter '{param_name}': {e}")
+                        skipped += 1
+            
+            # Save parameters after each pass
+            if applied_this_pass > 0:
+                project_params.save()
+                # Refresh parameters for next pass
+                project_params = project.parameters
+            
+            # Update pending list for next pass
+            pending_params = still_pending
+            
+            # If we made no progress this pass, no point continuing
+            if applied_this_pass == 0 and still_pending:
+                break
+        
+        # Any remaining pending parameters are truly skipped
+        for param_data in pending_params:
+            param_name = param_data['name']
+            param_value = str(param_data['value']) if param_data['value'] is not None else ''
+            param = project_params[param_name]
+            
+            try:
+                param.value = param_value
+                applied += 1
+            except Exception as e:
+                print(f"    ⚠️  Could not set parameter '{param_name}': {e}")
+                skipped += 1
+        
+        # Final save
+        if pending_params and applied > 0:
+            project_params.save()
+    
+    except Exception as e:
+        print(f"    ⚠️  Error applying parameters: {e}")
+    
+    return applied, skipped, unchanged
 
 
 def read_sources_yaml(filename: str) -> Dict[str, Any]:
@@ -330,6 +447,8 @@ def create_releases_for_source(source: Source, releases: List[Dict], skip_existi
 def fetch_and_compare_objects(source: Source, expected_objects: List[Dict]) -> Tuple[int, int, int, int]:
     """Fetch objects from source system via agent and compare with YAML data
     
+    Uses case-insensitive matching for object names.
+    
     Returns:
         Tuple of (matched, new_objects, missing_objects, status_changes) counts
     """
@@ -344,25 +463,25 @@ def fetch_and_compare_objects(source: Source, expected_objects: List[Dict]) -> T
         fetched_objects = source.get_source_objects(refresh=True)  # refresh=True fetches from agent
         print(f"    ✓ Objects retrieved from source system")
         
-        # Create a map of fetched objects
-        fetched_objects_map = {obj.name: obj for obj in fetched_objects}
+        # Create a map of fetched objects (case-insensitive keys)
+        fetched_objects_map = {obj.name.lower(): obj for obj in fetched_objects}
         
-        # Create a map of expected objects
-        expected_objects_map = {obj['name']: obj for obj in expected_objects}
+        # Create a map of expected objects (case-insensitive keys)
+        expected_objects_map = {obj['name'].lower(): obj for obj in expected_objects}
         
         # Filter to only objects that should be selected (from YAML)
         objects_to_select = []
-        for obj_name in expected_objects_map:
-            if obj_name in fetched_objects_map:
-                objects_to_select.append(fetched_objects_map[obj_name])
+        for obj_name_lower in expected_objects_map:
+            if obj_name_lower in fetched_objects_map:
+                objects_to_select.append(fetched_objects_map[obj_name_lower])
                 matched += 1
             else:
                 # Object in YAML but not in source system
                 missing_objects += 1
         
         # Check for new objects (in source system but not in YAML)
-        for obj_name in fetched_objects_map:
-            if obj_name not in expected_objects_map:
+        for obj_name_lower in fetched_objects_map:
+            if obj_name_lower not in expected_objects_map:
                 new_objects += 1
         
         # Select only the objects that were in the YAML (the enabled ones from export)
@@ -379,20 +498,134 @@ def fetch_and_compare_objects(source: Source, expected_objects: List[Dict]) -> T
     return matched, new_objects, missing_objects, status_changes
 
 
-def main():
-    print("=" * 60)
-    print("IMPORT SOURCES FROM YAML")
-    print("=" * 60)
+def import_project(client: Client, yaml_file: str) -> Project:
+    """Import project from YAML file
     
-    # Get YAML filename
-    yaml_file = input("\nEnter YAML filename [sources_MOTO.yaml]: ").strip() or "sources_MOTO.yaml"
-    
+    Returns:
+        The target project that was created or selected
+    """
     # Read YAML file
     print(f"\n⏳ Reading YAML file...")
     try:
+        yaml_data = read_project_yaml(yaml_file)
+        project_data = yaml_data.get('project', {})
+        project_name = project_data.get('name', 'Unknown')
+        project_description = project_data.get('description', '')
+        parameters_data = project_data.get('parameters', [])
+        
+        print(f"✓ Found project '{project_name}'")
+        print(f"  - Description: {project_description}")
+        print(f"  - {len(parameters_data)} parameter(s)")
+    except FileNotFoundError as e:
+        print(f"❌ Error: {e}")
+        return None
+    except Exception as e:
+        print(f"❌ Error reading YAML file: {e}")
+        return None
+    
+    # Get all projects
+    projects = get_projects(client)
+    print(f"\nExisting Projects ({len(projects)}):")
+    for i, project in enumerate(projects, 1):
+        print(f"  {i}. {project.name}")
+    
+    # Ask user whether to create new or update existing
+    print(f"\nOptions:")
+    print(f"  1. Create new project with name '{project_name}'")
+    print(f"  2. Update an existing project's parameters")
+    
+    choice = input(f"\nSelect option (1 or 2): ").strip()
+    
+    target_project = None
+    action = None
+    
+    if choice == "1":
+        # Create new project
+        print(f"\n🔨 Creating new project '{project_name}'...")
+        try:
+            target_project = create_project(
+                client=client,
+                name=project_name,
+                description=project_description
+            )
+            print(f"    ✓ Project created (ID: {target_project.identifier})")
+            action = "created"
+        except Exception as e:
+            print(f"    ❌ Failed to create project: {e}")
+            return None
+    
+    elif choice == "2":
+        # Update existing project
+        if not projects:
+            print("No projects found to update")
+            return None
+        
+        project_idx = int(input(f"\nSelect target project to update (1-{len(projects)}): ").strip()) - 1
+        if project_idx < 0 or project_idx >= len(projects):
+            print("Invalid project selection")
+            return None
+        
+        target_project = projects[project_idx]
+        print(f"\n📝 Updating project '{target_project.name}'...")
+        
+        # Optionally update name and description
+        update_metadata = input(f"Update project name and description? (yes/no) [no]: ").strip().lower()
+        if update_metadata == 'yes':
+            try:
+                target_project.name = project_name
+                target_project.description = project_description
+                print(f"    ✓ Updated project metadata")
+            except Exception as e:
+                print(f"    ⚠️  Could not update project metadata: {e}")
+        
+        action = "updated"
+    else:
+        print("Invalid choice")
+        return None
+    
+    # Apply parameters
+    applied = 0
+    skipped = 0
+    unchanged = 0
+    if parameters_data:
+        print(f"\n⏳ Applying parameters to project '{target_project.name}'...")
+        applied, skipped, unchanged = apply_parameters_to_project(target_project, parameters_data)
+        print(f"    ✓ Applied {applied} parameter(s), {unchanged} unchanged, {skipped} skipped")
+    
+    # Summary
+    print(f"\n{'=' * 60}")
+    print("IMPORT SUMMARY")
+    print(f"{'=' * 60}")
+    print(f"Action: Project {action}")
+    print(f"Project: {target_project.name}")
+    if parameters_data:
+        print(f"Parameters:")
+        print(f"  - Applied: {applied}")
+        print(f"  - Unchanged: {unchanged}")
+        print(f"  - Skipped: {skipped}")
+    print(f"{'=' * 60}")
+    
+    return target_project
+
+
+def import_sources(client: Client, yaml_file: str, target_project: Project = None):
+    """Import sources from YAML file
+    
+    Args:
+        client: VaultSpeed client
+        yaml_file: Path to YAML file
+        target_project: Optional pre-selected target project (from import_project)
+    """
+    # Read YAML file
+    try:
         yaml_data = read_sources_yaml(yaml_file)
         sources_data = yaml_data.get('sources', [])
-        project_name = yaml_data.get('project_name', 'Unknown')
+        
+        # Try to get project name from the new structure first, fallback to old structure
+        if 'project' in yaml_data and isinstance(yaml_data['project'], dict):
+            project_name = yaml_data['project'].get('name', 'Unknown')
+        else:
+            project_name = yaml_data.get('project_name', 'Unknown')
         
         total_params = sum(len(src.get('parameters', [])) for src in sources_data)
         total_obj_exclusions = sum(len(src.get('object_exclusions', [])) for src in sources_data)
@@ -400,42 +633,35 @@ def main():
         total_name_patterns = sum(len(src.get('name_removal_patterns', [])) for src in sources_data)
         total_releases = sum(len(src.get('releases', [])) for src in sources_data)
         
+        if not sources_data:
+            print("⚠️  No sources found in YAML file")
+            return
+            
         print(f"✓ Found {len(sources_data)} source(s) from project '{project_name}'")
         print(f"  - {total_params} parameter(s)")
         print(f"  - {total_obj_exclusions} object exclusion(s)")
         print(f"  - {total_attr_exclusions} attribute exclusion(s)")
         print(f"  - {total_name_patterns} name removal pattern(s)")
         print(f"  - {total_releases} release(s)")
-    except FileNotFoundError as e:
-        print(f"❌ Error: {e}")
-        return
     except Exception as e:
-        print(f"❌ Error reading YAML file: {e}")
+        print(f"❌ Error reading sources from YAML: {e}")
         return
     
-    # Get credentials
-    base_url, username, password, should_save, profile_name = prompt_credentials()
-    
-    # Initialize VaultSpeed SDK client
-    print("\n🔄 Connecting to VaultSpeed...")
-    auth = UserPasswordAuthentication(api_url=base_url, username=username, password=password)
-    client = Client(base_url=base_url, auth=auth)
-    print("✓ Connected successfully")
-    
-    if should_save:
-        save_credentials(base_url, username, password, profile_name)
-    
-    # Get all projects
-    projects = get_projects(client)
-    print(f"\nTarget Projects ({len(projects)}):")
-    for i, project in enumerate(projects, 1):
-        print(f"  {i}. {project.name}")
-    if not projects:
-        print("No projects found")
-        return
-    
-    project_idx = int(input(f"\nSelect target project (1-{len(projects)}): ")) - 1
-    target_project = projects[project_idx]
+    # If no target project provided, ask user to select one
+    if target_project is None:
+        # Get all projects
+        projects = get_projects(client)
+        print(f"\nTarget Projects ({len(projects)}):")
+        for i, project in enumerate(projects, 1):
+            print(f"  {i}. {project.name}")
+        if not projects:
+            print("No projects found")
+            return
+        
+        project_idx = int(input(f"\nSelect target project (1-{len(projects)}): ")) - 1
+        target_project = projects[project_idx]
+    else:
+        print(f"\n✓ Using target project: {target_project.name}")
     
     # Get existing sources in target project to check for duplicates
     print(f"\n⏳ Checking existing sources in '{target_project.name}'...")
@@ -643,6 +869,78 @@ def main():
     print(f"  - Missing (not in source system): {total_objects_missing}")
     print(f"  - Status Changed: {total_objects_status_changed}")
     print(f"{'=' * 60}")
+
+
+def main():
+    print("=" * 60)
+    print("IMPORT PROJECT AND SOURCES FROM YAML")
+    print("=" * 60)
+    
+    # Get YAML filename
+    yaml_file = input("\nEnter YAML filename to import: ").strip()
+    if not yaml_file:
+        print("No filename provided")
+        return
+    
+    # Get credentials
+    base_url, username, password, should_save, profile_name = prompt_credentials()
+    
+    # Initialize VaultSpeed SDK client
+    print("\n🔄 Connecting to VaultSpeed...")
+    auth = UserPasswordAuthentication(api_url=base_url, username=username, password=password)
+    client = Client(base_url=base_url, auth=auth)
+    print("✓ Connected successfully")
+    
+    if should_save:
+        save_credentials(base_url, username, password, profile_name)
+    
+    # Read YAML file
+    print(f"\n⏳ Reading YAML file...")
+    try:
+        yaml_data = read_sources_yaml(yaml_file)
+        has_project = 'project' in yaml_data
+        has_sources = 'sources' in yaml_data
+        
+        if not has_project and not has_sources:
+            print("❌ Error: YAML file must contain 'project' and/or 'sources' sections")
+            return
+            
+        print(f"✓ Found YAML with:")
+        if has_project:
+            project_data = yaml_data.get('project', {})
+            print(f"  - Project: {project_data.get('name', 'Unknown')}")
+            print(f"    - {len(project_data.get('parameters', []))} parameter(s)")
+        if has_sources:
+            sources_data = yaml_data.get('sources', [])
+            print(f"  - {len(sources_data)} source(s)")
+            
+    except FileNotFoundError as e:
+        print(f"❌ Error: {e}")
+        return
+    except Exception as e:
+        print(f"❌ Error reading YAML file: {e}")
+        return
+    
+    # Import project if present
+    target_project = None
+    if has_project:
+        print(f"\n{'=' * 60}")
+        print("IMPORTING PROJECT")
+        print(f"{'=' * 60}")
+        target_project = import_project(client, yaml_file)
+        
+        if target_project is None:
+            print("\n⚠️  Project import failed or was cancelled")
+            if has_sources:
+                print("⚠️  Skipping source import")
+            return
+    
+    # Import sources if present
+    if has_sources:
+        print(f"\n{'=' * 60}")
+        print("IMPORTING SOURCES")
+        print(f"{'=' * 60}")
+        import_sources(client, yaml_file, target_project=target_project)
 
 
 if __name__ == "__main__":

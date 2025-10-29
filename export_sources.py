@@ -8,16 +8,56 @@ from vaultspeed_sdk.source.release import get_source_releases
 from vaultspeed_sdk.source.objects import get_source_objects, fetch_source_objects
 
 
-def export_sources_to_yaml(sources: List[Source], project_name: str, filename: str):
-    """Export all source data to a single YAML file"""
-    if not sources:
-        print("No sources to export")
-        return
+def export_project_and_sources_to_yaml(project: Project, sources: List[Source], filename: str):
+    """Export project metadata, parameters, and all source data to a single YAML file"""
     
     export_data = {
-        'project_name': project_name,
+        'project': {
+            'name': project.name,
+            'description': project.description,
+            'parameters': []
+        },
         'sources': []
     }
+    
+    # Export project parameters
+    total_project_params = 0
+    changed_project_params = 0
+    
+    print(f"  ⏳ Fetching project parameters...")
+    try:
+        parameters = project.parameters
+        for param in parameters.values():
+            is_changed = getattr(param, 'changed', False)
+            
+            param_data: Dict[str, Any] = {
+                'name': param.name,
+                'value': param.value,
+                'overwrite_lock': param.overwrite_lock,
+                'manual_flag': param.manual_flag,
+                'description': param.description,
+                'level': param.level.value if hasattr(param.level, 'value') else str(param.level),
+                'value_type': param.value_type,
+                'type': param.type,
+                'changed': is_changed
+            }
+            
+            export_data['project']['parameters'].append(param_data)
+            total_project_params += 1
+            
+            if is_changed or param.overwrite_lock:
+                changed_project_params += 1
+                
+    except Exception as e:
+        print(f"    ⚠️  Could not fetch project parameters: {e}")
+    
+    print(f"  ✓ Exported {total_project_params} project parameter(s) ({changed_project_params} modified)")
+    
+    # Export sources
+    if not sources:
+        print("  ⚠️  No sources to export")
+    else:
+        print(f"\n  ⏳ Exporting {len(sources)} source(s)...")
     
     total_params = 0
     changed_params = 0
@@ -158,17 +198,20 @@ def export_sources_to_yaml(sources: List[Source], project_name: str, filename: s
         yaml.dump(export_data, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
     
     print(f"\n✓ Exported to {filename}:")
-    print(f"  - {len(sources)} source(s) ({skipped_sources} skipped)")
-    print(f"  - {total_params} parameters ({changed_params} changed)")
-    print(f"  - {total_obj_exclusions} object exclusion pattern(s)")
-    print(f"  - {total_attr_exclusions} attribute exclusion pattern(s)")
-    print(f"  - {total_name_patterns} name removal pattern(s)")
-    print(f"  - {total_releases} release(s)")
-    print(f"  - {total_objects} object(s)")
+    print(f"  Project:")
+    print(f"    - {total_project_params} parameter(s) ({changed_project_params} modified)")
+    print(f"  Sources:")
+    print(f"    - {len(sources)} source(s) ({skipped_sources} skipped)")
+    print(f"    - {total_params} source parameters ({changed_params} changed)")
+    print(f"    - {total_obj_exclusions} object exclusion pattern(s)")
+    print(f"    - {total_attr_exclusions} attribute exclusion pattern(s)")
+    print(f"    - {total_name_patterns} name removal pattern(s)")
+    print(f"    - {total_releases} release(s)")
+    print(f"    - {total_objects} object(s)")
 
 
 def main():
-    # Get credentials using the same authentication flow as import_signatures.py
+    # Get credentials
     base_url, username, password, should_save, profile_name = prompt_credentials()
     
     # Initialize VaultSpeed SDK client
@@ -195,9 +238,11 @@ def main():
         return
     selected_project = projects[project_idx]
     
-    print(f"\n⏳ Fetching sources from project '{selected_project.name}'...")
+    print(f"\n⏳ Exporting project '{selected_project.name}'...")
     
     # Get sources for the selected project
+    print(f"\n⏳ Fetching sources from project '{selected_project.name}'...")
+    
     # Try bulk fetch first, if it fails due to None database links, fetch manually
     try:
         sources = get_sources(client, selected_project.identifier)
@@ -236,21 +281,17 @@ def main():
             
         except Exception as manual_error:
             print(f"❌ Manual fetch also failed: {manual_error}")
-            return
-    
-    if not sources:
-        print(f"No valid sources found in project '{selected_project.name}'")
-        return
+            sources = []
     
     print(f"✓ Found {len(sources)} source(s)")
     
     # Prepare file naming
-    project_name_safe = selected_project.name.replace(' ', '_')
-    yaml_filename = f"sources_{project_name_safe}.yaml"
+    project_name_safe = selected_project.name.replace(' ', '_').replace('/', '_')
+    yaml_filename = f"project_{project_name_safe}.yaml"
     
-    # Export all source data to YAML
-    print(f"\n⏳ Exporting all source data to YAML...")
-    export_sources_to_yaml(sources, selected_project.name, yaml_filename)
+    # Export project and all source data to YAML
+    print(f"\n⏳ Exporting project and sources to YAML...")
+    export_project_and_sources_to_yaml(selected_project, sources, yaml_filename)
     
     print(f"\n{'='*60}")
     print("EXPORT SUMMARY")
