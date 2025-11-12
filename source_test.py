@@ -203,7 +203,7 @@ def create_test_release(client: Client, source: Source, existing_releases: list)
             release_number=release_number,
             release_comment=release_comment,
             keep=ReleaseParts.NOTHING,
-            import_src_mtd=False
+            import_src_mtd=True
         )
         
         print(f"✓ Release {release_number} created successfully!")

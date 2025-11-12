@@ -434,7 +434,7 @@ def create_releases_for_source(source: Source, releases: List[Dict], skip_existi
                 release_number=float(release_number),
                 release_comment=release_data.get('comment', ''),
                 keep=ReleaseParts.NOTHING,
-                import_src_mtd=False
+                import_src_mtd=True
             )
             created += 1
         except Exception as e:
