@@ -302,21 +302,22 @@ def import_from_yaml(client: Client):
 def main():
     """Main CLI entry point"""
     try:
-        # Step 1: Login using auth.py
-        print_header("AUTHENTICATION")
-        base_url, username, password, should_save, profile_name = prompt_credentials()
-        
-        # Initialize VaultSpeed SDK client
-        print("\n🔄 Connecting to VaultSpeed...")
-        auth = UserPasswordAuthentication(api_url=base_url, username=username, password=password)
-        client = Client(base_url=base_url, auth=auth)
-        print("✓ Connected successfully")
-        
-        if should_save:
-            save_credentials(base_url, username, password, profile_name)
-        
-        # Main menu loop
+        # Main loop: authenticate before each operation
         while True:
+            # Step 1: Login using auth.py
+            print_header("AUTHENTICATION")
+            base_url, username, password, should_save, profile_name = prompt_credentials()
+            
+            # Initialize VaultSpeed SDK client
+            print("\n🔄 Connecting to VaultSpeed...")
+            auth = UserPasswordAuthentication(api_url=base_url, username=username, password=password)
+            client = Client(base_url=base_url, auth=auth)
+            print("✓ Connected successfully")
+            
+            if should_save:
+                save_credentials(base_url, username, password, profile_name)
+            
+            # Show menu and perform action
             choice = show_main_menu()
             
             if choice == "1":
@@ -334,6 +335,11 @@ def main():
             
             else:
                 print("\n❌ Invalid option. Please select 1-4.")
+            
+            # After operation completes, loop back to authentication
+            print("\n" + "=" * 60)
+            print("Returning to login screen...")
+            print("=" * 60)
     
     except KeyboardInterrupt:
         print("\n\n⚠️  Interrupted by user")

@@ -1011,19 +1011,47 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
         print(f"❌ Error reading sources from YAML: {e}")
         return
     
-    # If no target project provided, ask user to select one
+    # If no target project provided, determine if this is a single source import
     if target_project is None:
         # Get all projects
         projects = get_projects(client)
-        print(f"\nTarget Projects ({len(projects)}):")
-        for i, project in enumerate(projects, 1):
-            print(f"  {i}. {project.name}")
-        if not projects:
-            print("No projects found")
-            return
         
-        project_idx = int(input(f"\nSelect target project (1-{len(projects)}): ")) - 1
-        target_project = projects[project_idx]
+        # Check if this is a single source import (no project parameters)
+        project_data = yaml_data.get('project', {})
+        has_parameters = len(project_data.get('parameters', [])) > 0
+        
+        if not has_parameters:
+            # Single source import - auto-select or create project with matching name
+            print(f"\n🔍 Looking for existing project '{project_name}'...")
+            matching_project = next((p for p in projects if p.name == project_name), None)
+            
+            if matching_project:
+                print(f"✓ Found existing project '{project_name}' - using it automatically")
+                target_project = matching_project
+            else:
+                print(f"✓ No existing project found - creating new project '{project_name}'...")
+                try:
+                    project_description = project_data.get('description', '')
+                    target_project = create_project(
+                        client=client,
+                        name=project_name,
+                        description=project_description
+                    )
+                    print(f"    ✓ Project created (ID: {target_project.identifier})")
+                except Exception as e:
+                    print(f"    ❌ Failed to create project: {e}")
+                    return
+        else:
+            # Full project import - ask user to select project
+            print(f"\nTarget Projects ({len(projects)}):")
+            for i, project in enumerate(projects, 1):
+                print(f"  {i}. {project.name}")
+            if not projects:
+                print("No projects found")
+                return
+            
+            project_idx = int(input(f"\nSelect target project (1-{len(projects)}): ")) - 1
+            target_project = projects[project_idx]
     else:
         print(f"\n✓ Using target project: {target_project.name}")
     
