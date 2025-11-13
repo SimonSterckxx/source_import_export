@@ -8,6 +8,14 @@ from vaultspeed_sdk.source.release import get_source_releases
 from vaultspeed_sdk.source.objects import get_source_objects, fetch_source_objects
 from vaultspeed_sdk.source.object import get_objects
 
+# Logging control - set to False to show only final summaries
+VERBOSE = False
+
+def log(msg):
+    """Print intermediate progress messages only if VERBOSE is True"""
+    if VERBOSE:
+        print(msg)
+
 
 def export_project_and_sources_to_yaml(project: Project, sources: List[Source], filename: str, include_project_parameters: bool = True):
     """Export project metadata, parameters, and all source data to a single YAML file
@@ -33,7 +41,7 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
     changed_project_params = 0
     
     if include_project_parameters:
-        print(f"  ⏳ Fetching project parameters...")
+        log(f"  ⏳ Fetching project parameters...")
         try:
             parameters = project.parameters
             for param in parameters.values():
@@ -58,17 +66,17 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
                     changed_project_params += 1
                     
         except Exception as e:
-            print(f"    ⚠️  Could not fetch project parameters: {e}")
+            log(f"    ⚠️  Could not fetch project parameters: {e}")
         
-        print(f"  ✓ Exported {total_project_params} project parameter(s) ({changed_project_params} modified)")
+        log(f"  ✓ Exported {total_project_params} project parameter(s) ({changed_project_params} modified)")
     else:
-        print(f"  ℹ️  Skipping project parameters (single source export)")
+        log(f"  ℹ️  Skipping project parameters (single source export)")
     
     # Export sources
     if not sources:
-        print("  ⚠️  No sources to export")
+        log("  ⚠️  No sources to export")
     else:
-        print(f"\n  ⏳ Exporting {len(sources)} source(s)...")
+        log(f"\n  ⏳ Exporting {len(sources)} source(s)...")
     
     total_params = 0
     changed_params = 0
@@ -84,8 +92,7 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
     skipped_sources = 0
     
     for source in sources:
-        print(f"  📦 Processing: {source.name}")
-        
+        log(f"  📦 Processing: {source.name}")
         try:
             source_data: Dict[str, Any] = {
                 'source_name': source.name,
@@ -106,8 +113,8 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
                 'objects': [],
             }
         except Exception as e:
-            print(f"    ❌ Failed to read source properties: {e}")
-            print(f"    ⏭️  Skipping this source")
+            log(f"    ❌ Failed to read source properties: {e}")
+            log(f"    ⏭️  Skipping this source")
             skipped_sources += 1
             continue
         
@@ -125,7 +132,7 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
                 if is_changed:
                     changed_params += 1
         except Exception as e:
-            print(f"    ⚠️  Could not fetch parameters: {e}")
+            log(f"    ⚠️  Could not fetch parameters: {e}")
         
         # Export object exclusions
         try:
@@ -137,7 +144,7 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
                 })
                 total_obj_exclusions += 1
         except Exception as e:
-            print(f"    ⚠️  Could not fetch object exclusions: {e}")
+            log(f"    ⚠️  Could not fetch object exclusions: {e}")
         
         # Export attribute exclusions
         try:
@@ -149,7 +156,7 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
                 })
                 total_attr_exclusions += 1
         except Exception as e:
-            print(f"    ⚠️  Could not fetch attribute exclusions: {e}")
+            log(f"    ⚠️  Could not fetch attribute exclusions: {e}")
         
         # Export name removal patterns
         try:
@@ -161,13 +168,13 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
                 })
                 total_name_patterns += 1
         except Exception as e:
-            print(f"    ⚠️  Could not fetch name removal patterns: {e}")
+            log(f"    ⚠️  Could not fetch name removal patterns: {e}")
         
         # Fetch and export source objects (trigger agent to get from source system)
         try:
-            print(f"    ⏳ Fetching objects from source system...")
+            log(f"    ⏳ Fetching objects from source system...")
             fetch_source_objects(source._client, source.identifier)
-            print(f"    ✓ Objects retrieved from source system")
+            log(f"    ✓ Objects retrieved from source system")
             
             # Now get the objects with their enabled/selected status
             objects = get_source_objects(source._client, source.identifier)
@@ -182,7 +189,7 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
                     selected_object_names.append(obj.name)
                     total_objects += 1
         except Exception as e:
-            print(f"    ⚠️  Could not fetch objects: {e}")
+            log(f"    ⚠️  Could not fetch objects: {e}")
             selected_object_names = []
         
         # Export only the last release
@@ -200,21 +207,18 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
                     'hidden': last_release.hidden,
                     'selected_objects': selected_object_names.copy(),
                     'signature_objects': [],
-                    'hubs': [],  # Will contain Hub information with single/multi master
-                    'satellite_splits': []  # Will contain satellite split information
+                    'hubs': [],
+                    'satellite_splits': [] 
                 }
                 
                 # Export signature objects (SourceObjects with object_type)
-                # Try to fetch signature objects - use multiple approaches if needed
                 try:
-                    print(f"    ⏳ Fetching signature objects from release {last_release.number}...")
+                    log(f"    ⏳ Fetching signature objects from release {last_release.number}...")
                     
-                    # Try getting objects through the release's objects property first
                     try:
                         signature_objects = last_release.objects
-                    except (AttributeError, Exception) as e1:
-                        # Fallback: try direct API call
-                        print(f"    ℹ️  Trying alternative method to fetch objects...")
+                    except (AttributeError, Exception):
+                        log(f"    ℹ️  Trying alternative method to fetch objects...")
                         try:
                             signature_objects = get_objects(source._client, last_release.identifier)
                         except Exception as e2:
@@ -261,7 +265,7 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
                                 }
                                 obj_data['attributes'].append(attr_data)
                         except Exception as attr_err:
-                            print(f"      ⚠️  Could not fetch attributes for '{sig_obj.name}': {attr_err}")
+                            log(f"      ⚠️  Could not fetch attributes for '{sig_obj.name}': {attr_err}")
                         
                         # Check if this is a split object
                         if hasattr(sig_obj, '_split_id') and sig_obj._split_id and sig_obj._split_id != 'ORIGINAL':
@@ -287,37 +291,37 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
                     
                     total_signature_objects += len(release_info['signature_objects'])
                     total_object_splits += object_splits_count
-                    print(f"    ✓ Exported {len(release_info['signature_objects'])} signature object(s) ({object_splits_count} splits)")
+                    log(f"    ✓ Exported {len(release_info['signature_objects'])} signature object(s) ({object_splits_count} splits)")
                     
                 except Exception as e:
                     error_msg = str(e)
-                    print(f"    ⚠️  Could not fetch signature objects: {error_msg}")
-                    print(f"    ℹ️  Continuing without signature objects for this release")
+                    log(f"    ⚠️  Could not fetch signature objects: {error_msg}")
+                    log(f"    ℹ️  Continuing without signature objects for this release")
                 
                 # Export hub information (single/multi master)
                 if last_release.saved or last_release.locked:
                     try:
-                        print(f"    ⏳ Fetching hub information from release {last_release.number}...")
+                        log(f"    ⏳ Fetching hub information from release {last_release.number}...")
                         hubs = last_release.hubs
                         
                         for hub in hubs.values():
                             hub_type_value = hub.hub_type.value if hasattr(hub.hub_type, 'value') else str(hub.hub_type)
                             release_info['hubs'].append({
                                 'name': hub.name,
-                                'hub_type': hub_type_value  # SINGLE MASTER or MULTI MASTER
+                                'hub_type': hub_type_value
                             })
                         
                         total_hubs += len(release_info['hubs'])
-                        print(f"    ✓ Exported {len(release_info['hubs'])} hub(s)")
+                        log(f"    ✓ Exported {len(release_info['hubs'])} hub(s)")
                     except Exception as e:
                         error_msg = str(e)
-                        print(f"    ⚠️  Could not fetch hubs: {error_msg}")
-                        print(f"    ℹ️  This may happen if the Data Vault model is not available")
+                        log(f"    ⚠️  Could not fetch hubs: {error_msg}")
+                        log(f"    ℹ️  This may happen if the Data Vault model is not available")
                 
                 # Export satellite splits
                 if last_release.saved or last_release.locked:
                     try:
-                        print(f"    ⏳ Fetching satellite splits from release {last_release.number}...")
+                        log(f"    ⏳ Fetching satellite splits from release {last_release.number}...")
                         satellites = last_release.sats
                         
                         for sat in satellites.values():
@@ -335,7 +339,7 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
                                     if response and response.status_code == 200:
                                         all_split_attrs = response.json()
                                 except Exception as e:
-                                    print(f"      ⚠️  Could not fetch split attributes for satellite {sat.name}: {e}")
+                                    log(f"      ⚠️  Could not fetch split attributes for satellite {sat.name}: {e}")
                                 
                                 for split in splits.values():
                                     # Filter attributes for this specific split
@@ -348,20 +352,20 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
                                         'split_attributes': split_attributes
                                     })
                             except Exception as split_err:
-                                print(f"      ⚠️  Could not fetch splits for satellite {sat.name}: {split_err}")
+                                log(f"      ⚠️  Could not fetch splits for satellite {sat.name}: {split_err}")
                         
                         if release_info['satellite_splits']:
                             total_sat_splits += len(release_info['satellite_splits'])
-                            print(f"    ✓ Exported {len(release_info['satellite_splits'])} satellite split(s)")
+                            log(f"    ✓ Exported {len(release_info['satellite_splits'])} satellite split(s)")
                     except Exception as e:
                         error_msg = str(e)
-                        print(f"    ⚠️  Could not fetch satellites: {error_msg}")
-                        print(f"    ℹ️  This may happen if the Data Vault model is not available")
+                        log(f"    ⚠️  Could not fetch satellites: {error_msg}")
+                        log(f"    ℹ️  This may happen if the Data Vault model is not available")
                 
                 source_data['releases'].append(release_info)
                 total_releases += 1
         except Exception as e:
-            print(f"    ⚠️  Could not fetch releases: {e}")
+            log(f"    ⚠️  Could not fetch releases: {e}")
         
         export_data['sources'].append(source_data)
     
