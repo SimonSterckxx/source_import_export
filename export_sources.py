@@ -6,10 +6,18 @@ from vaultspeed_sdk.project import Project, get_projects
 from vaultspeed_sdk.source.source import Source, get_sources
 from vaultspeed_sdk.source.release import get_source_releases
 from vaultspeed_sdk.source.objects import get_source_objects, fetch_source_objects
+from vaultspeed_sdk.source.object import get_objects
 
 
-def export_project_and_sources_to_yaml(project: Project, sources: List[Source], filename: str):
-    """Export project metadata, parameters, and all source data to a single YAML file"""
+def export_project_and_sources_to_yaml(project: Project, sources: List[Source], filename: str, include_project_parameters: bool = True):
+    """Export project metadata, parameters, and all source data to a single YAML file
+    
+    Args:
+        project: The VaultSpeed project
+        sources: List of sources to export
+        filename: Output YAML filename
+        include_project_parameters: If False, only exports project name/description (useful for single source exports)
+    """
     
     export_data = {
         'project': {
@@ -20,38 +28,41 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
         'sources': []
     }
     
-    # Export project parameters
+    # Export project parameters (only if requested)
     total_project_params = 0
     changed_project_params = 0
     
-    print(f"  ⏳ Fetching project parameters...")
-    try:
-        parameters = project.parameters
-        for param in parameters.values():
-            is_changed = getattr(param, 'changed', False)
-            
-            param_data: Dict[str, Any] = {
-                'name': param.name,
-                'value': param.value,
-                'overwrite_lock': param.overwrite_lock,
-                'manual_flag': param.manual_flag,
-                'description': param.description,
-                'level': param.level.value if hasattr(param.level, 'value') else str(param.level),
-                'value_type': param.value_type,
-                'type': param.type,
-                'changed': is_changed
-            }
-            
-            export_data['project']['parameters'].append(param_data)
-            total_project_params += 1
-            
-            if is_changed or param.overwrite_lock:
-                changed_project_params += 1
+    if include_project_parameters:
+        print(f"  ⏳ Fetching project parameters...")
+        try:
+            parameters = project.parameters
+            for param in parameters.values():
+                is_changed = getattr(param, 'changed', False)
                 
-    except Exception as e:
-        print(f"    ⚠️  Could not fetch project parameters: {e}")
-    
-    print(f"  ✓ Exported {total_project_params} project parameter(s) ({changed_project_params} modified)")
+                param_data: Dict[str, Any] = {
+                    'name': param.name,
+                    'value': param.value,
+                    'overwrite_lock': param.overwrite_lock,
+                    'manual_flag': param.manual_flag,
+                    'description': param.description,
+                    'level': param.level.value if hasattr(param.level, 'value') else str(param.level),
+                    'value_type': param.value_type,
+                    'type': param.type,
+                    'changed': is_changed
+                }
+                
+                export_data['project']['parameters'].append(param_data)
+                total_project_params += 1
+                
+                if is_changed or param.overwrite_lock:
+                    changed_project_params += 1
+                    
+        except Exception as e:
+            print(f"    ⚠️  Could not fetch project parameters: {e}")
+        
+        print(f"  ✓ Exported {total_project_params} project parameter(s) ({changed_project_params} modified)")
+    else:
+        print(f"  ℹ️  Skipping project parameters (single source export)")
     
     # Export sources
     if not sources:
@@ -66,6 +77,10 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
     total_name_patterns = 0
     total_releases = 0
     total_objects = 0
+    total_signature_objects = 0
+    total_hubs = 0
+    total_object_splits = 0
+    total_sat_splits = 0
     skipped_sources = 0
     
     for source in sources:
@@ -183,8 +198,165 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
                     'saved': last_release.saved,
                     'locked': last_release.locked,
                     'hidden': last_release.hidden,
-                    'selected_objects': selected_object_names.copy()  # Use the enabled objects
+                    'selected_objects': selected_object_names.copy(),
+                    'signature_objects': [],
+                    'hubs': [],  # Will contain Hub information with single/multi master
+                    'satellite_splits': []  # Will contain satellite split information
                 }
+                
+                # Export signature objects (SourceObjects with object_type)
+                # Try to fetch signature objects - use multiple approaches if needed
+                try:
+                    print(f"    ⏳ Fetching signature objects from release {last_release.number}...")
+                    
+                    # Try getting objects through the release's objects property first
+                    try:
+                        signature_objects = last_release.objects
+                    except (AttributeError, Exception) as e1:
+                        # Fallback: try direct API call
+                        print(f"    ℹ️  Trying alternative method to fetch objects...")
+                        try:
+                            signature_objects = get_objects(source._client, last_release.identifier)
+                        except Exception as e2:
+                            raise Exception(f"Could not fetch objects: {e2}")
+                    
+                    # Process the signature objects
+                    for sig_obj in signature_objects:
+                        # Export all objects (enabled and disabled)
+                        obj_type_value = sig_obj.object_type.value if hasattr(sig_obj.object_type, 'value') else str(sig_obj.object_type)
+                        cdc_type_value = sig_obj.cdc_type.value if hasattr(sig_obj.cdc_type, 'value') else str(sig_obj.cdc_type)
+                        
+                        obj_data = {
+                            'name': sig_obj.name,
+                            'full_name': sig_obj.name,  # Object name in source
+                            'short_name': sig_obj.short_name,
+                            'abbreviated_name': sig_obj.abbreviated_name,
+                            'object_type': obj_type_value,  # Signature Object type (Hub and Satellite, etc.)
+                            'cdc_type': cdc_type_value,  # CDC type
+                            'comment': sig_obj.comment,
+                            'multi_active': sig_obj.multi_active,
+                            'enabled': sig_obj.enabled,  # Whether object is enabled
+                            'ignored': not sig_obj.enabled,  # Whether object is ignored (inverse of enabled)
+                            'disabled_reason': sig_obj.disabled_reason if hasattr(sig_obj, 'disabled_reason') else '',  # Ignore reason
+                            'is_split': False,  # Track if this is a split object
+                            'split_info': None,  # Will contain split details if this is a split
+                            'attributes': []  # Will contain attribute information with key properties
+                        }
+                        
+                        # Export attributes with their key properties
+                        try:
+                            attributes = sig_obj.attributes
+                            for attr in attributes:
+                                attr_data = {
+                                    'name': attr.name,
+                                    'short_name': attr.short_name if hasattr(attr, 'short_name') else attr.name,
+                                    'abbreviated_name': attr.abbreviated_name if hasattr(attr, 'abbreviated_name') else attr.name,
+                                    'data_type': attr.data_type if hasattr(attr, 'data_type') else None,
+                                    'data_length': attr.data_length if hasattr(attr, 'data_length') else None,
+                                    'data_scale': attr.data_scale if hasattr(attr, 'data_scale') else None,
+                                    'nullable': attr.nullable if hasattr(attr, 'nullable') else True,
+                                    'primary_key': attr.primary_key if hasattr(attr, 'primary_key') else False,
+                                    'business_key': attr.business_key if hasattr(attr, 'business_key') else False,
+                                    'selected': attr.selected if hasattr(attr, 'selected') else True
+                                }
+                                obj_data['attributes'].append(attr_data)
+                        except Exception as attr_err:
+                            print(f"      ⚠️  Could not fetch attributes for '{sig_obj.name}': {attr_err}")
+                        
+                        # Check if this is a split object
+                        if hasattr(sig_obj, '_split_id') and sig_obj._split_id and sig_obj._split_id != 'ORIGINAL':
+                            obj_data['is_split'] = True
+                            obj_data['split_info'] = {
+                                'split_id': sig_obj._split_id,
+                                'parent_table_name': None,  # Will need to find the parent
+                                'auto_sync_constraints': sig_obj._auto_sync_constraints if hasattr(sig_obj, '_auto_sync_constraints') else False,
+                                'auto_sync_referencing_constraints': sig_obj._auto_sync_referencing_constraints if hasattr(sig_obj, '_auto_sync_referencing_constraints') else False,
+                                'auto_sync_attributes': sig_obj._auto_sync_attributes if hasattr(sig_obj, '_auto_sync_attributes') else False,
+                                'deduplicate_data_on_load': sig_obj._deduplicate_data_on_load if hasattr(sig_obj, '_deduplicate_data_on_load') else False,
+                                'filter_expression': sig_obj._filter_expression if hasattr(sig_obj, '_filter_expression') else ''
+                            }
+                            # Find parent object name
+                            parent_obj = next((obj for obj in signature_objects if obj.identifier == sig_obj._parent_table_identifier), None)
+                            if parent_obj:
+                                obj_data['split_info']['parent_table_name'] = parent_obj.name
+                        
+                        release_info['signature_objects'].append(obj_data)
+                    
+                    # Count object splits
+                    object_splits_count = sum(1 for obj in release_info['signature_objects'] if obj.get('is_split'))
+                    
+                    total_signature_objects += len(release_info['signature_objects'])
+                    total_object_splits += object_splits_count
+                    print(f"    ✓ Exported {len(release_info['signature_objects'])} signature object(s) ({object_splits_count} splits)")
+                    
+                except Exception as e:
+                    error_msg = str(e)
+                    print(f"    ⚠️  Could not fetch signature objects: {error_msg}")
+                    print(f"    ℹ️  Continuing without signature objects for this release")
+                
+                # Export hub information (single/multi master)
+                if last_release.saved or last_release.locked:
+                    try:
+                        print(f"    ⏳ Fetching hub information from release {last_release.number}...")
+                        hubs = last_release.hubs
+                        
+                        for hub in hubs.values():
+                            hub_type_value = hub.hub_type.value if hasattr(hub.hub_type, 'value') else str(hub.hub_type)
+                            release_info['hubs'].append({
+                                'name': hub.name,
+                                'hub_type': hub_type_value  # SINGLE MASTER or MULTI MASTER
+                            })
+                        
+                        total_hubs += len(release_info['hubs'])
+                        print(f"    ✓ Exported {len(release_info['hubs'])} hub(s)")
+                    except Exception as e:
+                        error_msg = str(e)
+                        print(f"    ⚠️  Could not fetch hubs: {error_msg}")
+                        print(f"    ℹ️  This may happen if the Data Vault model is not available")
+                
+                # Export satellite splits
+                if last_release.saved or last_release.locked:
+                    try:
+                        print(f"    ⏳ Fetching satellite splits from release {last_release.number}...")
+                        satellites = last_release.sats
+                        
+                        for sat in satellites.values():
+                            # Get splits for this satellite
+                            try:
+                                splits = sat.splits
+                                if not splits:
+                                    continue
+                                
+                                all_split_attrs = []
+                                try:
+                                    response = source._client.get(
+                                        url=f"source/release/{sat._source_release_id}/sat/{sat._base_id}/split-attributes"
+                                    )
+                                    if response and response.status_code == 200:
+                                        all_split_attrs = response.json()
+                                except Exception as e:
+                                    print(f"      ⚠️  Could not fetch split attributes for satellite {sat.name}: {e}")
+                                
+                                for split in splits.values():
+                                    # Filter attributes for this specific split
+                                    split_attrs = [attr for attr in all_split_attrs if attr.get('tab_src_dv_split_id') == split.identifier]
+                                    split_attributes = [attr.get('column_name') for attr in split_attrs if attr.get('column_name')]
+                                    
+                                    release_info['satellite_splits'].append({
+                                        'satellite_name': sat.name,
+                                        'split_name': split.name,
+                                        'split_attributes': split_attributes
+                                    })
+                            except Exception as split_err:
+                                print(f"      ⚠️  Could not fetch splits for satellite {sat.name}: {split_err}")
+                        
+                        if release_info['satellite_splits']:
+                            total_sat_splits += len(release_info['satellite_splits'])
+                            print(f"    ✓ Exported {len(release_info['satellite_splits'])} satellite split(s)")
+                    except Exception as e:
+                        error_msg = str(e)
+                        print(f"    ⚠️  Could not fetch satellites: {error_msg}")
+                        print(f"    ℹ️  This may happen if the Data Vault model is not available")
                 
                 source_data['releases'].append(release_info)
                 total_releases += 1
@@ -198,8 +370,11 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
         yaml.dump(export_data, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
     
     print(f"\n✓ Exported to {filename}:")
-    print(f"  Project:")
-    print(f"    - {total_project_params} parameter(s) ({changed_project_params} modified)")
+    if include_project_parameters:
+        print(f"  Project:")
+        print(f"    - {total_project_params} parameter(s) ({changed_project_params} modified)")
+    else:
+        print(f"  Project: {project.name} (name and description only)")
     print(f"  Sources:")
     print(f"    - {len(sources)} source(s) ({skipped_sources} skipped)")
     print(f"    - {total_params} source parameters ({changed_params} changed)")
@@ -208,6 +383,10 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
     print(f"    - {total_name_patterns} name removal pattern(s)")
     print(f"    - {total_releases} release(s)")
     print(f"    - {total_objects} object(s)")
+    print(f"    - {total_signature_objects} signature object(s) with object types")
+    print(f"    - {total_object_splits} object split(s)")
+    print(f"    - {total_hubs} hub(s) with master types")
+    print(f"    - {total_sat_splits} satellite split(s)")
 
 
 def main():

@@ -9,6 +9,8 @@ from vaultspeed_sdk.database_link import DatabaseLink, get_database_links
 from vaultspeed_sdk.models.metadata.cdc_type import CdcTypes
 from vaultspeed_sdk.models.metadata.source_type import SourceTypes
 from vaultspeed_sdk.models.metadata.database_type import DatabaseTypes
+from vaultspeed_sdk.models.metadata.object_type import SourceObjectTypes
+from vaultspeed_sdk.models.metadata.hub_type import HubTypes
 from vaultspeed_sdk.source.release import ReleaseParts, create_source_release, get_source_releases
 from vaultspeed_sdk.source.objects import get_source_objects, fetch_source_objects
 
@@ -392,6 +394,368 @@ def apply_name_removal_patterns_to_source(source: Source, patterns: List[Dict]) 
     return applied
 
 
+def apply_object_splits_to_release(release, signature_objects_data: List[Dict]) -> Tuple[int, int, int]:
+    """Apply object splits to a release
+    
+    Args:
+        release: The SourceRelease object (not just the ID)
+        signature_objects_data: List of signature object configurations
+    
+    Returns:
+        Tuple of (created, skipped, failed) counts
+    """
+    created = 0
+    skipped = 0
+    failed = 0
+    
+    # Filter to only split objects
+    split_objects = [obj for obj in signature_objects_data if obj.get('is_split')]
+    
+    if not split_objects:
+        return created, skipped, failed
+    
+    try:
+        # Get all source objects from the release using the release's objects property
+        source_objects = release.objects
+        source_objects_map = {obj.name: obj for obj in source_objects}
+        
+        for split_obj_data in split_objects:
+            split_name = split_obj_data['name']
+            split_info = split_obj_data.get('split_info', {})
+            parent_name = split_info.get('parent_table_name')
+            
+            if not parent_name:
+                print(f"        ⚠️  No parent table found for split '{split_name}'")
+                skipped += 1
+                continue
+            
+            # Check if split already exists
+            if split_name in source_objects_map:
+                print(f"        ℹ️  Split '{split_name}' already exists")
+                skipped += 1
+                continue
+            
+            # Find parent object
+            if parent_name not in source_objects_map:
+                print(f"        ⚠️  Parent table '{parent_name}' not found for split '{split_name}'")
+                failed += 1
+                continue
+            
+            parent_obj = source_objects_map[parent_name]
+            
+            try:
+                # Create the split
+                parent_obj.create_split(
+                    split_table_name=split_name,
+                    auto_sync_constraints=split_info.get('auto_sync_constraints', False),
+                    auto_sync_referencing_constraints=split_info.get('auto_sync_referencing_constraints', False),
+                    auto_sync_attributes=split_info.get('auto_sync_attributes', False),
+                    deduplicate_data_on_load=split_info.get('deduplicate_data_on_load', False),
+                    filter_expression=split_info.get('filter_expression', '')
+                )
+                created += 1
+                print(f"        ✓ Created object split '{split_name}' from '{parent_name}'")
+            except Exception as e:
+                print(f"        ⚠️  Failed to create object split '{split_name}': {e}")
+                failed += 1
+    
+    except Exception as e:
+        print(f"        ⚠️  Error applying object splits: {e}")
+    
+    return created, skipped, failed
+
+
+def apply_satellite_splits_to_release(release, satellite_splits_data: List[Dict]) -> Tuple[int, int, int]:
+    """Apply satellite splits to a release
+    
+    Returns:
+        Tuple of (created, skipped, failed) counts
+    """
+    created = 0
+    skipped = 0
+    failed = 0
+    
+    if not satellite_splits_data:
+        return created, skipped, failed
+    
+    try:
+        # Get all satellites from the release
+        satellites = release.sats
+        satellites_map = {sat.name: sat for sat in satellites.values()}
+        
+        for split_data in satellite_splits_data:
+            sat_name = split_data['satellite_name']
+            split_name = split_data['split_name']
+            split_attributes_names = split_data.get('split_attributes', [])
+            
+            # Find the satellite
+            if sat_name not in satellites_map:
+                print(f"        ⚠️  Satellite '{sat_name}' not found")
+                skipped += 1
+                continue
+            
+            satellite = satellites_map[sat_name]
+            
+            # Check if split already exists
+            try:
+                existing_splits = satellite.splits
+                if any(s.name == split_name for s in existing_splits.values()):
+                    print(f"        ℹ️  Satellite split '{split_name}' already exists")
+                    skipped += 1
+                    continue
+            except:
+                pass
+            
+            try:
+                # Get satellite attributes that match the split
+                from vaultspeed_sdk.source.release import SourceSatAttribute
+                sat_attributes = satellite.attributes
+                
+                # Find attributes by name
+                split_attributes = []
+                for attr_name in split_attributes_names:
+                    matching_attr = next((attr for attr in sat_attributes.values() if attr.name == attr_name), None)
+                    if matching_attr:
+                        split_attributes.append(matching_attr)
+                
+                if not split_attributes:
+                    print(f"        ⚠️  No matching attributes found for satellite split '{split_name}'")
+                    failed += 1
+                    continue
+                
+                # Create the satellite split
+                satellite.create_split(
+                    name=split_name,
+                    reason=f"Imported from YAML",
+                    attributes=split_attributes
+                )
+                created += 1
+                print(f"        ✓ Created satellite split '{split_name}' for '{sat_name}'")
+            except Exception as e:
+                print(f"        ⚠️  Failed to create satellite split '{split_name}': {e}")
+                failed += 1
+    
+    except Exception as e:
+        print(f"        ⚠️  Error applying satellite splits: {e}")
+    
+    return created, skipped, failed
+
+
+def apply_hub_types_to_release(release, hubs_data: List[Dict]) -> Tuple[int, int, int]:
+    """Apply hub types (single/multi master) to a release
+    
+    Returns:
+        Tuple of (applied, skipped, failed) counts
+    """
+    applied = 0
+    skipped = 0
+    failed = 0
+    
+    if not hubs_data:
+        return applied, skipped, failed
+    
+    try:
+        # Get all hubs from the release
+        hubs = release.hubs
+        hubs_map = {hub.name: hub for hub in hubs.values()}
+        
+        for hub_data in hubs_data:
+            hub_name = hub_data['name']
+            hub_type_str = hub_data['hub_type']
+            
+            # Find the hub in the release
+            if hub_name not in hubs_map:
+                print(f"        ⚠️  Hub '{hub_name}' not found in release")
+                skipped += 1
+                continue
+            
+            hub = hubs_map[hub_name]
+            
+            try:
+                # Parse the hub type
+                try:
+                    new_hub_type = HubTypes(hub_type_str)
+                except ValueError:
+                    # Try by name
+                    for ht in HubTypes:
+                        if ht.name == hub_type_str or ht.value == hub_type_str:
+                            new_hub_type = ht
+                            break
+                    else:
+                        print(f"        ⚠️  Invalid hub type '{hub_type_str}' for hub '{hub_name}'")
+                        failed += 1
+                        continue
+                
+                # Update the hub type if different
+                if hub.hub_type != new_hub_type:
+                    hub.hub_type = new_hub_type
+                    applied += 1
+                else:
+                    skipped += 1
+                
+            except Exception as e:
+                print(f"        ⚠️  Failed to update hub '{hub_name}': {e}")
+                failed += 1
+    
+    except Exception as e:
+        print(f"        ⚠️  Error applying hub types: {e}")
+    
+    return applied, skipped, failed
+
+
+def apply_signature_objects_to_release(release, signature_objects_data: List[Dict]) -> Tuple[int, int, int]:
+    """Apply signature objects (SourceObjects with their object types) to a release
+    
+    Args:
+        release: The SourceRelease object (not just the ID)
+        signature_objects_data: List of signature object configurations
+    
+    Returns:
+        Tuple of (applied, skipped, failed) counts
+    """
+    applied = 0
+    skipped = 0
+    failed = 0
+    
+    if not signature_objects_data:
+        return applied, skipped, failed
+    
+    try:
+        # Get all source objects from the release using the release's objects property
+        source_objects = release.objects
+        source_objects_map = {obj.name: obj for obj in source_objects}
+        
+        for sig_obj_data in signature_objects_data:
+            obj_name = sig_obj_data['name']
+            obj_type_str = sig_obj_data['object_type']
+            
+            # Find the object in the release
+            if obj_name not in source_objects_map:
+                print(f"        ⚠️  Object '{obj_name}' not found in release")
+                skipped += 1
+                continue
+            
+            source_obj = source_objects_map[obj_name]
+            
+            try:
+                # Parse the object type
+                try:
+                    new_object_type = SourceObjectTypes(obj_type_str)
+                except ValueError:
+                    # Try by name
+                    for obj_type in SourceObjectTypes:
+                        if obj_type.name == obj_type_str or obj_type.value == obj_type_str:
+                            new_object_type = obj_type
+                            break
+                    else:
+                        print(f"        ⚠️  Invalid object type '{obj_type_str}' for object '{obj_name}'")
+                        failed += 1
+                        continue
+                
+                # Update the object type if different
+                if source_obj.object_type != new_object_type:
+                    source_obj.object_type = new_object_type
+                    applied += 1
+                else:
+                    skipped += 1
+                
+                # Update CDC type if different
+                if sig_obj_data.get('cdc_type'):
+                    try:
+                        new_cdc_type = CdcTypes(sig_obj_data['cdc_type'])
+                        if source_obj.cdc_type != new_cdc_type:
+                            source_obj.cdc_type = new_cdc_type
+                    except ValueError:
+                        print(f"        ⚠️  Invalid CDC type '{sig_obj_data['cdc_type']}' for object '{obj_name}'")
+                
+                # Update other properties if different
+                if sig_obj_data.get('short_name') and source_obj.short_name != sig_obj_data['short_name']:
+                    source_obj.short_name = sig_obj_data['short_name']
+                
+                if sig_obj_data.get('abbreviated_name') and source_obj.abbreviated_name != sig_obj_data['abbreviated_name']:
+                    source_obj.abbreviated_name = sig_obj_data['abbreviated_name']
+                
+                if sig_obj_data.get('multi_active') is not None and source_obj.multi_active != sig_obj_data['multi_active']:
+                    source_obj.multi_active = sig_obj_data['multi_active']
+                
+                if sig_obj_data.get('comment') and source_obj.comment != sig_obj_data['comment']:
+                    source_obj.comment = sig_obj_data['comment']
+                
+                # Update enabled/disabled status
+                if sig_obj_data.get('enabled') is not None and source_obj.enabled != sig_obj_data['enabled']:
+                    source_obj.enabled = sig_obj_data['enabled']
+                
+                # Update disabled reason if object is disabled
+                if sig_obj_data.get('disabled_reason') and source_obj.disabled_reason != sig_obj_data['disabled_reason']:
+                    source_obj.disabled_reason = sig_obj_data['disabled_reason']
+                
+                # Apply attribute properties (PK, BK, nullable, etc.)
+                if sig_obj_data.get('attributes'):
+                    try:
+                        # Get all attributes from the source object
+                        obj_attributes = source_obj.attributes
+                        obj_attributes_map = {attr.name: attr for attr in obj_attributes}
+                        
+                        # First, check current state of all attributes
+                        current_pk_attrs = set()
+                        current_bk_attrs = set()
+                        for attr in obj_attributes:
+                            if hasattr(attr, 'primary_key') and attr.primary_key:
+                                current_pk_attrs.add(attr.name)
+                            if hasattr(attr, 'business_key') and attr.business_key:
+                                current_bk_attrs.add(attr.name)
+                        
+                        # Build target state from YAML
+                        target_pk_attrs = set()
+                        target_bk_attrs = set()
+                        for attr_data in sig_obj_data['attributes']:
+                            attr_name = attr_data['name']
+                            if attr_data.get('primary_key'):
+                                target_pk_attrs.add(attr_name)
+                            if attr_data.get('business_key'):
+                                target_bk_attrs.add(attr_name)
+                        
+                        # Apply changes only where needed
+                        for attr_data in sig_obj_data['attributes']:
+                            attr_name = attr_data['name']
+                            
+                            if attr_name in obj_attributes_map:
+                                attr = obj_attributes_map[attr_name]
+                                
+                                # Set primary_key based on target state
+                                if hasattr(attr, 'primary_key'):
+                                    target_pk = attr_name in target_pk_attrs
+                                    if attr.primary_key != target_pk:
+                                        attr.primary_key = target_pk
+                                
+                                # Set business_key based on target state
+                                if hasattr(attr, 'business_key'):
+                                    target_bk = attr_name in target_bk_attrs
+                                    if attr.business_key != target_bk:
+                                        attr.business_key = target_bk
+                                
+                                # Update nullable
+                                if attr_data.get('nullable') is not None and hasattr(attr, 'nullable'):
+                                    if attr.nullable != attr_data['nullable']:
+                                        attr.nullable = attr_data['nullable']
+                                
+                                # Update selected
+                                if attr_data.get('selected') is not None and hasattr(attr, 'selected'):
+                                    if attr.selected != attr_data['selected']:
+                                        attr.selected = attr_data['selected']
+                    except Exception as attr_err:
+                        print(f"        ⚠️  Could not apply attributes for '{obj_name}': {attr_err}")
+                
+            except Exception as e:
+                print(f"        ⚠️  Failed to update object '{obj_name}': {e}")
+                failed += 1
+    
+    except Exception as e:
+        print(f"        ⚠️  Error applying signature objects: {e}")
+    
+    return applied, skipped, failed
+
+
 def create_releases_for_source(source: Source, releases: List[Dict], skip_existing: bool = True) -> Tuple[int, int]:
     """Create releases for a source
     
@@ -711,6 +1075,18 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
     total_objects_new = 0
     total_objects_missing = 0
     total_objects_status_changed = 0
+    total_signature_objects_applied = 0
+    total_signature_objects_skipped = 0
+    total_signature_objects_failed = 0
+    total_hubs_applied = 0
+    total_hubs_skipped = 0
+    total_hubs_failed = 0
+    total_object_splits_created = 0
+    total_object_splits_skipped = 0
+    total_object_splits_failed = 0
+    total_sat_splits_created = 0
+    total_sat_splits_skipped = 0
+    total_sat_splits_failed = 0
     all_skipped_params = []  # Collect all skipped parameters
     
     for source_data in sources_data:
@@ -770,6 +1146,97 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
                         total_releases_created += created
                         total_releases_skipped += skipped_rels
                         print(f"    ✓ Created {created} release(s), {skipped_rels} skipped")
+                        
+                        # Apply signature objects and hubs to releases
+                        for release_data in source_data['releases']:
+                            try:
+                                releases = get_source_releases(client, existing_source.identifier)
+                                matching_release = next((r for r in releases if float(r.number) == float(release_data['number'])), None)
+                                
+                                if matching_release:
+                                    # Step 1: Apply signature objects to NON-SPLIT objects first
+                                    if release_data.get('signature_objects'):
+                                        # Filter out split objects for now
+                                        non_split_objects = [obj for obj in release_data['signature_objects'] if not obj.get('is_split')]
+                                        if non_split_objects:
+                                            print(f"    ⏳ Applying signature objects to release {release_data['number']}...")
+                                            applied, skipped, failed = apply_signature_objects_to_release(
+                                                matching_release, 
+                                                non_split_objects
+                                            )
+                                            total_signature_objects_applied += applied
+                                            total_signature_objects_skipped += skipped
+                                            total_signature_objects_failed += failed
+                                            print(f"    ✓ Applied {applied} signature object(s), {skipped} unchanged, {failed} failed")
+                                    
+                                    # Step 2: Create object splits (BEFORE saving - needs editable release)
+                                    if release_data.get('signature_objects'):
+                                        split_objects = [obj for obj in release_data['signature_objects'] if obj.get('is_split')]
+                                        if split_objects:
+                                            print(f"    ⏳ Creating object splits in release {release_data['number']}...")
+                                            created, skipped, failed = apply_object_splits_to_release(
+                                                matching_release,
+                                                release_data['signature_objects']
+                                            )
+                                            total_object_splits_created += created
+                                            total_object_splits_skipped += skipped
+                                            total_object_splits_failed += failed
+                                            print(f"    ✓ Created {created} object split(s), {skipped} skipped, {failed} failed")
+                                            
+                                            # Step 3: Apply signature objects to the SPLIT objects that were just created
+                                            if created > 0:
+                                                print(f"    ⏳ Applying settings to {created} split object(s)...")
+                                                applied, skipped, failed = apply_signature_objects_to_release(
+                                                    matching_release, 
+                                                    split_objects
+                                                )
+                                                total_signature_objects_applied += applied
+                                                total_signature_objects_skipped += skipped
+                                                total_signature_objects_failed += failed
+                                                print(f"    ✓ Applied {applied} split object setting(s), {skipped} unchanged, {failed} failed")
+                                    
+                                    # Step 4: Save the release model (this locks the release)
+                                    if release_data.get('signature_objects'):
+                                        try:
+                                            print(f"    ⏳ Saving release model {release_data['number']}...")
+                                            matching_release.save_model()
+                                            print(f"    ✓ Release model saved")
+                                        except Exception as e:
+                                            print(f"    ⚠️  Could not save release model: {e}")
+                                    
+                                    # Step 5: Apply hub types (after save)
+                                    if release_data.get('hubs'):
+                                        print(f"    ⏳ Applying hub types to release {release_data['number']}...")
+                                        applied, skipped, failed = apply_hub_types_to_release(
+                                            matching_release, 
+                                            release_data['hubs']
+                                        )
+                                        total_hubs_applied += applied
+                                        total_hubs_skipped += skipped
+                                        total_hubs_failed += failed
+                                        print(f"    ✓ Applied {applied} hub type(s), {skipped} unchanged, {failed} failed")
+                                    
+                                    # Step 6: Apply satellite splits (needs saved/locked release)
+                                    if release_data.get('satellite_splits'):
+                                        print(f"    ⏳ Creating satellite splits in release {release_data['number']}...")
+                                        created, skipped, failed = apply_satellite_splits_to_release(
+                                            matching_release,
+                                            release_data['satellite_splits']
+                                        )
+                                        total_sat_splits_created += created
+                                        total_sat_splits_skipped += skipped
+                                        total_sat_splits_failed += failed
+                                        print(f"    ✓ Created {created} satellite split(s), {skipped} skipped, {failed} failed")
+                                    
+                                    # Step 7: Lock the release (final step)
+                                    try:
+                                        print(f"    ⏳ Locking release {release_data['number']}...")
+                                        matching_release.lock()
+                                        print(f"    ✓ Release locked")
+                                    except Exception as e:
+                                        print(f"    ⚠️  Could not lock release: {e}")
+                            except Exception as e:
+                                print(f"    ⚠️  Could not apply release data: {e}")
                     
                     skipped_count += 1
                     continue
@@ -833,6 +1300,97 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
                 total_releases_created += created
                 total_releases_skipped += skipped_rels
                 print(f"    ✓ Created {created} release(s), {skipped_rels} skipped")
+                
+                # Apply signature objects and hubs to releases
+                for release_data in source_data['releases']:
+                    try:
+                        releases = get_source_releases(client, source.identifier)
+                        matching_release = next((r for r in releases if float(r.number) == float(release_data['number'])), None)
+                        
+                        if matching_release:
+                            # Step 1: Apply signature objects to NON-SPLIT objects first
+                            if release_data.get('signature_objects'):
+                                # Filter out split objects for now
+                                non_split_objects = [obj for obj in release_data['signature_objects'] if not obj.get('is_split')]
+                                if non_split_objects:
+                                    print(f"    ⏳ Applying signature objects to release {release_data['number']}...")
+                                    applied, skipped, failed = apply_signature_objects_to_release(
+                                        matching_release, 
+                                        non_split_objects
+                                    )
+                                    total_signature_objects_applied += applied
+                                    total_signature_objects_skipped += skipped
+                                    total_signature_objects_failed += failed
+                                    print(f"    ✓ Applied {applied} signature object(s), {skipped} unchanged, {failed} failed")
+                            
+                            # Step 2: Create object splits (BEFORE saving - needs editable release)
+                            if release_data.get('signature_objects'):
+                                split_objects = [obj for obj in release_data['signature_objects'] if obj.get('is_split')]
+                                if split_objects:
+                                    print(f"    ⏳ Creating object splits in release {release_data['number']}...")
+                                    created, skipped, failed = apply_object_splits_to_release(
+                                        matching_release,
+                                        release_data['signature_objects']
+                                    )
+                                    total_object_splits_created += created
+                                    total_object_splits_skipped += skipped
+                                    total_object_splits_failed += failed
+                                    print(f"    ✓ Created {created} object split(s), {skipped} skipped, {failed} failed")
+                                    
+                                    # Step 3: Apply signature objects to the SPLIT objects that were just created
+                                    if created > 0:
+                                        print(f"    ⏳ Applying settings to {created} split object(s)...")
+                                        applied, skipped, failed = apply_signature_objects_to_release(
+                                            matching_release, 
+                                            split_objects
+                                        )
+                                        total_signature_objects_applied += applied
+                                        total_signature_objects_skipped += skipped
+                                        total_signature_objects_failed += failed
+                                        print(f"    ✓ Applied {applied} split object setting(s), {skipped} unchanged, {failed} failed")
+                            
+                            # Step 4: Save the release model (this locks the release)
+                            if release_data.get('signature_objects'):
+                                try:
+                                    print(f"    ⏳ Saving release model {release_data['number']}...")
+                                    matching_release.save_model()
+                                    print(f"    ✓ Release model saved")
+                                except Exception as e:
+                                    print(f"    ⚠️  Could not save release model: {e}")
+                            
+                            # Step 5: Apply hub types (after save)
+                            if release_data.get('hubs'):
+                                print(f"    ⏳ Applying hub types to release {release_data['number']}...")
+                                applied, skipped, failed = apply_hub_types_to_release(
+                                    matching_release, 
+                                    release_data['hubs']
+                                )
+                                total_hubs_applied += applied
+                                total_hubs_skipped += skipped
+                                total_hubs_failed += failed
+                                print(f"    ✓ Applied {applied} hub type(s), {skipped} unchanged, {failed} failed")
+                            
+                            # Step 6: Apply satellite splits (needs saved/locked release)
+                            if release_data.get('satellite_splits'):
+                                print(f"    ⏳ Creating satellite splits in release {release_data['number']}...")
+                                created, skipped, failed = apply_satellite_splits_to_release(
+                                    matching_release,
+                                    release_data['satellite_splits']
+                                )
+                                total_sat_splits_created += created
+                                total_sat_splits_skipped += skipped
+                                total_sat_splits_failed += failed
+                                print(f"    ✓ Created {created} satellite split(s), {skipped} skipped, {failed} failed")
+                            
+                            # Step 7: Lock the release (final step)
+                            try:
+                                print(f"    ⏳ Locking release {release_data['number']}...")
+                                matching_release.lock()
+                                print(f"    ✓ Release locked")
+                            except Exception as e:
+                                print(f"    ⚠️  Could not lock release: {e}")
+                    except Exception as e:
+                        print(f"    ⚠️  Could not apply release data: {e}")
             
         except Exception as e:
             print(f"    ❌ Failed to create source: {e}")
@@ -868,6 +1426,22 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
     print(f"  - New (in source system): {total_objects_new}")
     print(f"  - Missing (not in source system): {total_objects_missing}")
     print(f"  - Status Changed: {total_objects_status_changed}")
+    print(f"Signature Objects:")
+    print(f"  - Applied: {total_signature_objects_applied}")
+    print(f"  - Unchanged: {total_signature_objects_skipped}")
+    print(f"  - Failed: {total_signature_objects_failed}")
+    print(f"Hubs:")
+    print(f"  - Applied: {total_hubs_applied}")
+    print(f"  - Unchanged: {total_hubs_skipped}")
+    print(f"  - Failed: {total_hubs_failed}")
+    print(f"Object Splits:")
+    print(f"  - Created: {total_object_splits_created}")
+    print(f"  - Skipped: {total_object_splits_skipped}")
+    print(f"  - Failed: {total_object_splits_failed}")
+    print(f"Satellite Splits:")
+    print(f"  - Created: {total_sat_splits_created}")
+    print(f"  - Skipped: {total_sat_splits_skipped}")
+    print(f"  - Failed: {total_sat_splits_failed}")
     print(f"{'=' * 60}")
 
 
