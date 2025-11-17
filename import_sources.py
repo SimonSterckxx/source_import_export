@@ -425,7 +425,7 @@ def apply_object_splits_to_release(release, signature_objects_data: List[Dict]) 
     try:
         # Get all source objects from the release using the release's objects property
         source_objects = release.objects
-        source_objects_map = {obj.name: obj for obj in source_objects}
+        source_objects_map = {obj.name.lower(): obj for obj in source_objects}
         
         for split_obj_data in split_objects:
             split_name = split_obj_data['name']
@@ -438,18 +438,18 @@ def apply_object_splits_to_release(release, signature_objects_data: List[Dict]) 
                 continue
             
             # Check if split already exists
-            if split_name in source_objects_map:
+            if split_name.lower() in source_objects_map:
                 log(f"        ℹ️  Split '{split_name}' already exists")
                 skipped += 1
                 continue
             
             # Find parent object
-            if parent_name not in source_objects_map:
+            if parent_name.lower() not in source_objects_map:
                 log(f"        ⚠️  Parent table '{parent_name}' not found for split '{split_name}'")
                 failed += 1
                 continue
             
-            parent_obj = source_objects_map[parent_name]
+            parent_obj = source_objects_map[parent_name.lower()]
             
             try:
                 # Create the split
@@ -489,7 +489,8 @@ def apply_satellite_splits_to_release(release, satellite_splits_data: List[Dict]
     try:
         # Get all satellites from the release
         satellites = release.sats
-        satellites_map = {sat.name: sat for sat in satellites.values()}
+        # Use case-insensitive matching for satellite names
+        satellites_map = {sat.name.lower(): sat for sat in satellites.values()}
         
         for split_data in satellite_splits_data:
             sat_name = split_data['satellite_name']
@@ -497,12 +498,12 @@ def apply_satellite_splits_to_release(release, satellite_splits_data: List[Dict]
             split_attributes_names = split_data.get('split_attributes', [])
             
             # Find the satellite
-            if sat_name not in satellites_map:
+            if sat_name.lower() not in satellites_map:
                 log(f"        ⚠️  Satellite '{sat_name}' not found")
                 skipped += 1
                 continue
             
-            satellite = satellites_map[sat_name]
+            satellite = satellites_map[sat_name.lower()]
             
             # Check if split already exists
             try:
@@ -522,7 +523,10 @@ def apply_satellite_splits_to_release(release, satellite_splits_data: List[Dict]
                 # Find attributes by name
                 split_attributes = []
                 for attr_name in split_attributes_names:
-                    matching_attr = next((attr for attr in sat_attributes.values() if attr.name == attr_name), None)
+                    matching_attr = next(
+                        (attr for attr in sat_attributes.values() if attr.name.lower() == attr_name.lower()), 
+                        None
+                    )
                     if matching_attr:
                         split_attributes.append(matching_attr)
                 
@@ -565,19 +569,19 @@ def apply_hub_types_to_release(release, hubs_data: List[Dict]) -> Tuple[int, int
     try:
         # Get all hubs from the release
         hubs = release.hubs
-        hubs_map = {hub.name: hub for hub in hubs.values()}
+        hubs_map = {hub.name.lower(): hub for hub in hubs.values()}
         
         for hub_data in hubs_data:
             hub_name = hub_data['name']
             hub_type_str = hub_data['hub_type']
             
             # Find the hub in the release
-            if hub_name not in hubs_map:
+            if hub_name.lower() not in hubs_map:
                 log(f"        ⚠️  Hub '{hub_name}' not found in release")
                 skipped += 1
                 continue
             
-            hub = hubs_map[hub_name]
+            hub = hubs_map[hub_name.lower()]
             
             try:
                 # Parse the hub type
@@ -631,19 +635,19 @@ def apply_signature_objects_to_release(release, signature_objects_data: List[Dic
     try:
         # Get all source objects from the release using the release's objects property
         source_objects = release.objects
-        source_objects_map = {obj.name: obj for obj in source_objects}
+        source_objects_map = {obj.name.lower(): obj for obj in source_objects}
         
         for sig_obj_data in signature_objects_data:
             obj_name = sig_obj_data['name']
             obj_type_str = sig_obj_data['object_type']
             
             # Find the object in the release
-            if obj_name not in source_objects_map:
+            if obj_name.lower() not in source_objects_map:
                 log(f"        ⚠️  Object '{obj_name}' not found in release")
                 skipped += 1
                 continue
             
-            source_obj = source_objects_map[obj_name]
+            source_obj = source_objects_map[obj_name.lower()]
             
             try:
                 # Parse the object type
@@ -702,16 +706,17 @@ def apply_signature_objects_to_release(release, signature_objects_data: List[Dic
                     try:
                         # Get all attributes from the source object
                         obj_attributes = source_obj.attributes
-                        obj_attributes_map = {attr.name: attr for attr in obj_attributes}
+                        # Use case-insensitive matching for attribute names
+                        obj_attributes_map = {attr.name.lower(): attr for attr in obj_attributes}
                         
                         # First, check current state of all attributes
                         current_pk_attrs = set()
                         current_bk_attrs = set()
                         for attr in obj_attributes:
                             if hasattr(attr, 'primary_key') and attr.primary_key:
-                                current_pk_attrs.add(attr.name)
+                                current_pk_attrs.add(attr.name.lower())
                             if hasattr(attr, 'business_key') and attr.business_key:
-                                current_bk_attrs.add(attr.name)
+                                current_bk_attrs.add(attr.name.lower())
                         
                         # Build target state from YAML
                         target_pk_attrs = set()
@@ -719,26 +724,26 @@ def apply_signature_objects_to_release(release, signature_objects_data: List[Dic
                         for attr_data in sig_obj_data['attributes']:
                             attr_name = attr_data['name']
                             if attr_data.get('primary_key'):
-                                target_pk_attrs.add(attr_name)
+                                target_pk_attrs.add(attr_name.lower())
                             if attr_data.get('business_key'):
-                                target_bk_attrs.add(attr_name)
+                                target_bk_attrs.add(attr_name.lower())
                         
                         # Apply changes only where needed
                         for attr_data in sig_obj_data['attributes']:
                             attr_name = attr_data['name']
                             
-                            if attr_name in obj_attributes_map:
-                                attr = obj_attributes_map[attr_name]
+                            if attr_name.lower() in obj_attributes_map:
+                                attr = obj_attributes_map[attr_name.lower()]
                                 
                                 # Set primary_key based on target state
                                 if hasattr(attr, 'primary_key'):
-                                    target_pk = attr_name in target_pk_attrs
+                                    target_pk = attr_name.lower() in target_pk_attrs
                                     if attr.primary_key != target_pk:
                                         attr.primary_key = target_pk
                                 
                                 # Set business_key based on target state
                                 if hasattr(attr, 'business_key'):
-                                    target_bk = attr_name in target_bk_attrs
+                                    target_bk = attr_name.lower() in target_bk_attrs
                                     if attr.business_key != target_bk:
                                         attr.business_key = target_bk
                                 
@@ -897,14 +902,14 @@ def import_project(client: Client, yaml_file: str) -> Project:
     
     # Get all projects
     projects = get_projects(client)
-    log(f"\nExisting Projects ({len(projects)}):")
+    print(f"\nExisting Projects ({len(projects)}):")
     for i, project in enumerate(projects, 1):
-        log(f"  {i}. {project.name}")
+        print(f"  {i}. {project.name}")
     
     # Ask user whether to create new or update existing
-    log(f"\nOptions:")
-    log(f"  1. Create new project with name '{project_name}'")
-    log(f"  2. Update an existing project's parameters")
+    print(f"\nOptions:")
+    print(f"  1. Create new project with name '{project_name}'")
+    print(f"  2. Update an existing project's parameters")
     
     choice = input(f"\nSelect option (1 or 2): ").strip()
     
@@ -1051,11 +1056,11 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
                     return
         else:
             # Full project import - ask user to select project
-            log(f"\nTarget Projects ({len(projects)}):")
+            print(f"\nTarget Projects ({len(projects)}):")
             for i, project in enumerate(projects, 1):
-                log(f"  {i}. {project.name}")
+                print(f"  {i}. {project.name}")
             if not projects:
-                log("No projects found")
+                print("No projects found")
                 return
             
             project_idx = int(input(f"\nSelect target project (1-{len(projects)}): ")) - 1
@@ -1082,11 +1087,11 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
     # Ask user about duplicate handling
     duplicates = [src for src in sources_data if src['source_name'] in existing_source_names]
     if duplicates:
-        log(f"\n⚠️  Warning: {len(duplicates)} source(s) already exist in target project:")
+        print(f"\n⚠️  Warning: {len(duplicates)} source(s) already exist in target project:")
         for dup in duplicates[:5]:  # Show first 5
-            log(f"    - {dup['source_name']}")
+            print(f"    - {dup['source_name']}")
         if len(duplicates) > 5:
-            log(f"    ... and {len(duplicates) - 5} more")
+            print(f"    ... and {len(duplicates) - 5} more")
         
         response = input("\nSkip existing sources? (yes/no) [yes]: ").strip().lower()
         skip_existing = response == '' or response == 'yes'
