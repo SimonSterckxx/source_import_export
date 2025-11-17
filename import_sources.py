@@ -15,7 +15,7 @@ from vaultspeed_sdk.source.release import ReleaseParts, create_source_release, g
 from vaultspeed_sdk.source.objects import get_source_objects, fetch_source_objects
 
 # Logging control - set to False to show only final summaries
-VERBOSE = False
+VERBOSE = True
 
 def log(msg):
     """Print intermediate progress messages only if VERBOSE is True"""
@@ -452,17 +452,82 @@ def apply_object_splits_to_release(release, signature_objects_data: List[Dict]) 
             parent_obj = source_objects_map[parent_name.lower()]
             
             try:
-                # Create the split
-                parent_obj.create_split(
+                # Get the attributes that should be in the split from the YAML
+                split_attribute_names = []
+                if split_obj_data.get('attributes'):
+                    split_attribute_names = [attr['name'] for attr in split_obj_data['attributes']]
+                
+                # Get parent object's attributes and filter to only those in the split
+                parent_attributes = parent_obj.attributes
+                split_attributes = []
+                
+                if split_attribute_names:
+                    # Case-insensitive matching
+                    parent_attr_map = {attr.name.lower(): attr for attr in parent_attributes}
+                    for attr_name in split_attribute_names:
+                        if attr_name.lower() in parent_attr_map:
+                            split_attributes.append(parent_attr_map[attr_name.lower()])
+                
+                # Create the split with the specified attributes - this returns the created split object
+                split_obj = parent_obj.create_split(
                     split_table_name=split_name,
                     auto_sync_constraints=split_info.get('auto_sync_constraints', False),
                     auto_sync_referencing_constraints=split_info.get('auto_sync_referencing_constraints', False),
                     auto_sync_attributes=split_info.get('auto_sync_attributes', False),
                     deduplicate_data_on_load=split_info.get('deduplicate_data_on_load', False),
-                    filter_expression=split_info.get('filter_expression', '')
+                    filter_expression=split_info.get('filter_expression', ''),
+                    attributes=split_attributes if split_attributes else None
                 )
+                
+                # Now apply the object-level settings to the split object
+                try:
+                    # Parse and set object type
+                    if split_obj_data.get('object_type'):
+                        obj_type_str = split_obj_data['object_type']
+                        try:
+                            new_object_type = SourceObjectTypes(obj_type_str)
+                        except ValueError:
+                            # Try by name
+                            for obj_type in SourceObjectTypes:
+                                if obj_type.name == obj_type_str or obj_type.value == obj_type_str:
+                                    new_object_type = obj_type
+                                    break
+                            else:
+                                new_object_type = None
+                        
+                        if new_object_type and split_obj.object_type != new_object_type:
+                            split_obj.object_type = new_object_type
+                    
+                    # Set CDC type
+                    if split_obj_data.get('cdc_type'):
+                        try:
+                            new_cdc_type = CdcTypes(split_obj_data['cdc_type'])
+                            if split_obj.cdc_type != new_cdc_type:
+                                split_obj.cdc_type = new_cdc_type
+                        except ValueError:
+                            pass
+                    
+                    # Set multi_active
+                    if split_obj_data.get('multi_active') is not None and split_obj.multi_active != split_obj_data['multi_active']:
+                        split_obj.multi_active = split_obj_data['multi_active']
+                    
+                    # Set comment
+                    if split_obj_data.get('comment') and split_obj.comment != split_obj_data['comment']:
+                        split_obj.comment = split_obj_data['comment']
+                    
+                    # Set enabled/disabled status
+                    if split_obj_data.get('enabled') is not None and split_obj.enabled != split_obj_data['enabled']:
+                        split_obj.enabled = split_obj_data['enabled']
+                    
+                    # Set disabled reason
+                    if split_obj_data.get('disabled_reason') and split_obj.disabled_reason != split_obj_data['disabled_reason']:
+                        split_obj.disabled_reason = split_obj_data['disabled_reason']
+                    
+                except Exception as settings_err:
+                    log(f"        ⚠️  Could not apply all settings to split '{split_name}': {settings_err}")
+                
                 created += 1
-                log(f"        ✓ Created object split '{split_name}' from '{parent_name}'")
+                log(f"        ✓ Created object split '{split_name}' from '{parent_name}' with {len(split_attributes)} attribute(s) and applied settings")
             except Exception as e:
                 log(f"        ⚠️  Failed to create object split '{split_name}': {e}")
                 failed += 1
@@ -1224,9 +1289,8 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
                                             total_object_splits_failed += failed
                                             log(f"    ✓ Created {created} object split(s), {skipped} skipped, {failed} failed")
                                             
-                                            # Step 3: Apply signature objects to the SPLIT objects that were just created
                                             if created > 0:
-                                                log(f"    ⏳ Applying settings to {created} split object(s)...")
+                                                log(f"    ⏳ Applying attribute keys to {created} split object(s)...")
                                                 applied, skipped, failed = apply_signature_objects_to_release(
                                                     matching_release, 
                                                     split_objects
@@ -1234,9 +1298,9 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
                                                 total_signature_objects_applied += applied
                                                 total_signature_objects_skipped += skipped
                                                 total_signature_objects_failed += failed
-                                                log(f"    ✓ Applied {applied} split object setting(s), {skipped} unchanged, {failed} failed")
+                                                log(f"    ✓ Applied {applied} split attribute key(s), {skipped} unchanged, {failed} failed")
                                     
-                                    # Step 4: Save the release model (this locks the release)
+                                    # Step 3: Save the release model
                                     if release_data.get('signature_objects'):
                                         try:
                                             log(f"    ⏳ Saving release model {release_data['number']}...")
@@ -1245,7 +1309,7 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
                                         except Exception as e:
                                             log(f"    ⚠️  Could not save release model: {e}")
                                     
-                                    # Step 5: Apply hub types (after save)
+                                    # Step 4: Apply hub types (after save)
                                     if release_data.get('hubs'):
                                         log(f"    ⏳ Applying hub types to release {release_data['number']}...")
                                         applied, skipped, failed = apply_hub_types_to_release(
@@ -1257,7 +1321,7 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
                                         total_hubs_failed += failed
                                         log(f"    ✓ Applied {applied} hub type(s), {skipped} unchanged, {failed} failed")
                                     
-                                    # Step 6: Apply satellite splits (needs saved/locked release)
+                                    # Step 5: Apply satellite splits (needs saved/locked release)
                                     if release_data.get('satellite_splits'):
                                         log(f"    ⏳ Creating satellite splits in release {release_data['number']}...")
                                         created, skipped, failed = apply_satellite_splits_to_release(
@@ -1269,7 +1333,7 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
                                         total_sat_splits_failed += failed
                                         log(f"    ✓ Created {created} satellite split(s), {skipped} skipped, {failed} failed")
                                     
-                                    # Step 7: Lock the release (final step)
+                                    # Step 6: Lock the release (final step)
                                     try:
                                         log(f"    ⏳ Locking release {release_data['number']}...")
                                         matching_release.lock()
@@ -1378,9 +1442,8 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
                                     total_object_splits_failed += failed
                                     log(f"    ✓ Created {created} object split(s), {skipped} skipped, {failed} failed")
                                     
-                                    # Step 3: Apply signature objects to the SPLIT objects that were just created
                                     if created > 0:
-                                        log(f"    ⏳ Applying settings to {created} split object(s)...")
+                                        log(f"    ⏳ Applying attribute keys to {created} split object(s)...")
                                         applied, skipped, failed = apply_signature_objects_to_release(
                                             matching_release, 
                                             split_objects
@@ -1388,9 +1451,9 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
                                         total_signature_objects_applied += applied
                                         total_signature_objects_skipped += skipped
                                         total_signature_objects_failed += failed
-                                        log(f"    ✓ Applied {applied} split object setting(s), {skipped} unchanged, {failed} failed")
+                                        log(f"    ✓ Applied {applied} split attribute key(s), {skipped} unchanged, {failed} failed")
                             
-                            # Step 4: Save the release model (this locks the release)
+                            # Step 3: Save the release model
                             if release_data.get('signature_objects'):
                                 try:
                                     log(f"    ⏳ Saving release model {release_data['number']}...")
@@ -1399,7 +1462,7 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
                                 except Exception as e:
                                     log(f"    ⚠️  Could not save release model: {e}")
                             
-                            # Step 5: Apply hub types (after save)
+                            # Step 4: Apply hub types (after save)
                             if release_data.get('hubs'):
                                 log(f"    ⏳ Applying hub types to release {release_data['number']}...")
                                 applied, skipped, failed = apply_hub_types_to_release(
@@ -1411,7 +1474,7 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
                                 total_hubs_failed += failed
                                 log(f"    ✓ Applied {applied} hub type(s), {skipped} unchanged, {failed} failed")
                             
-                            # Step 6: Apply satellite splits (needs saved/locked release)
+                            # Step 5: Apply satellite splits (needs saved/locked release)
                             if release_data.get('satellite_splits'):
                                 log(f"    ⏳ Creating satellite splits in release {release_data['number']}...")
                                 created, skipped, failed = apply_satellite_splits_to_release(
@@ -1423,7 +1486,7 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
                                 total_sat_splits_failed += failed
                                 log(f"    ✓ Created {created} satellite split(s), {skipped} skipped, {failed} failed")
                             
-                            # Step 7: Lock the release (final step)
+                            # Step 6: Lock the release (final step)
                             try:
                                 log(f"    ⏳ Locking release {release_data['number']}...")
                                 matching_release.lock()
