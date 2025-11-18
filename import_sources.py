@@ -854,14 +854,17 @@ def apply_relationships_to_release(release, signature_objects_data: List[Dict]) 
         source_objects = release.objects
         source_objects_map = {obj.name.lower(): obj for obj in source_objects}
         
-        # Build a map of parent objects for split objects
+        # Build a map of parent objects for split objects and track auto_sync settings
         split_parent_map = {}
+        split_auto_sync_map = {}
         for sig_obj_data in signature_objects_data:
             if sig_obj_data.get('is_split') and sig_obj_data.get('split_info'):
                 split_name = sig_obj_data['name'].lower()
                 parent_name = sig_obj_data['split_info'].get('parent_table_name', '').lower()
+                auto_sync_refs = sig_obj_data['split_info'].get('auto_sync_referencing_constraints', False)
                 if parent_name:
                     split_parent_map[split_name] = parent_name
+                    split_auto_sync_map[split_name] = auto_sync_refs
         
         total_relationships = sum(len(obj.get('relationships', [])) for obj in signature_objects_data)
         log(f"        Found {total_relationships} relationship(s) to process across {len(signature_objects_data)} object(s)")
@@ -900,9 +903,11 @@ def apply_relationships_to_release(release, signature_objects_data: List[Dict]) 
             except:
                 existing_rel_signatures = set()
             
-            # If this is a split object, also check parent's relationships to avoid duplicates
             parent_rel_signatures = set()
-            if obj_name.lower() in split_parent_map:
+            is_split = obj_name.lower() in split_parent_map
+            auto_syncs_parent_refs = is_split and split_auto_sync_map.get(obj_name.lower(), False)
+            
+            if is_split and auto_syncs_parent_refs:
                 parent_name = split_parent_map[obj_name.lower()]
                 if parent_name in source_objects_map:
                     try:
@@ -915,7 +920,7 @@ def apply_relationships_to_release(release, signature_objects_data: List[Dict]) 
                                     attr_pairs.append(f"{rel_attr.attribute_name.lower()}:{rel_attr.ref_attribute_name.lower()}")
                             except:
                                 pass
-                            # Create signature based on structure, not name (parent might have different name)
+
                             signature = f"{rel.ref_object_name.lower()}|{','.join(sorted(attr_pairs))}"
                             parent_rel_signatures.add(signature)
                     except Exception as e:
@@ -934,17 +939,16 @@ def apply_relationships_to_release(release, signature_objects_data: List[Dict]) 
                     attr_pairs.append(f"{rel_attr['from_attribute'].lower()}:{rel_attr['to_attribute'].lower()}")
                 rel_signature = f"{rel_name.lower()}|{ref_object_name.lower()}|{','.join(sorted(attr_pairs))}"
                 
-                # Check if relationship already exists (by signature, not just name)
+                # Check if relationship already exists on this object
                 if rel_signature in existing_rel_signatures:
                     log(f"        ℹ️  Relationship '{rel_name}' already exists on '{obj_name}'")
                     skipped += 1
                     continue
                 
-                # For split objects, check if parent has same relationship structure (would create duplicate FK)
-                if parent_rel_signatures:
+                if auto_syncs_parent_refs and parent_rel_signatures:
                     parent_check_signature = f"{ref_object_name.lower()}|{','.join(sorted(attr_pairs))}"
                     if parent_check_signature in parent_rel_signatures:
-                        log(f"        ℹ️  Skipping relationship '{rel_name}' on split '{obj_name}' (parent has same FK structure)")
+                        log(f"        ℹ️  Skipping '{rel_name}' on auto-synced split '{obj_name}' (inherited from parent)")
                         skipped += 1
                         continue
                 
