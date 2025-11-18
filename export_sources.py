@@ -244,7 +244,8 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
                             'disabled_reason': sig_obj.disabled_reason if hasattr(sig_obj, 'disabled_reason') else '',  # Ignore reason
                             'is_split': False,  # Track if this is a split object
                             'split_info': None,  # Will contain split details if this is a split
-                            'attributes': []  # Will contain attribute information with key properties
+                            'attributes': [],  # Will contain attribute information with key properties
+                            'relationships': []  # Will contain foreign key relationships
                         }
                         
                         # Export attributes with their key properties
@@ -266,6 +267,29 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
                                 obj_data['attributes'].append(attr_data)
                         except Exception as attr_err:
                             log(f"      ⚠️  Could not fetch attributes for '{sig_obj.name}': {attr_err}")
+                        
+                        # Export relationships (foreign keys)
+                        try:
+                            relationships = sig_obj.relationships
+                            for rel in relationships:
+                                rel_data = {
+                                    'name': rel.name,
+                                    'ref_object_name': rel.ref_object_name,
+                                    'ref_constraint_name': rel.ref_constraint_name,
+                                    'enabled': rel.enabled,
+                                    'driving_key': rel.driving_key,
+                                    'attributes': []
+                                }
+                                # Export relationship attributes (the attribute pairs)
+                                for rel_attr in rel.attributes:
+                                    rel_data['attributes'].append({
+                                        'from_attribute': rel_attr.attribute_name,
+                                        'to_attribute': rel_attr.ref_attribute_name,
+                                        'order': rel_attr.order
+                                    })
+                                obj_data['relationships'].append(rel_data)
+                        except Exception as rel_err:
+                            log(f"      ⚠️  Could not fetch relationships for '{sig_obj.name}': {rel_err}")
                         
                         # Check if this is a split object
                         if hasattr(sig_obj, '_split_id') and sig_obj._split_id and sig_obj._split_id != 'ORIGINAL':

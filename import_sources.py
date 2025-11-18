@@ -13,6 +13,7 @@ from vaultspeed_sdk.models.metadata.object_type import SourceObjectTypes
 from vaultspeed_sdk.models.metadata.hub_type import HubTypes
 from vaultspeed_sdk.source.release import ReleaseParts, create_source_release, get_source_releases
 from vaultspeed_sdk.source.objects import get_source_objects, fetch_source_objects
+from vaultspeed_sdk.source.object import get_object
 
 # Logging control - set to False to show only final summaries
 VERBOSE = False
@@ -834,6 +835,111 @@ def apply_signature_objects_to_release(release, signature_objects_data: List[Dic
     return applied, skipped, failed
 
 
+def apply_relationships_to_release(release, signature_objects_data: List[Dict]) -> Tuple[int, int, int]:
+    """Apply relationships (foreign keys) to objects in a release
+    
+    Args:
+        release: The SourceRelease object
+        signature_objects_data: List of signature object configurations with relationships
+    
+    Returns:
+        Tuple of (created, skipped, failed) counts
+    """
+    created = 0
+    skipped = 0
+    failed = 0
+    
+    try:
+        # Get all source objects from the release
+        source_objects = release.objects
+        source_objects_map = {obj.name.lower(): obj for obj in source_objects}
+        
+        for sig_obj_data in signature_objects_data:
+            obj_name = sig_obj_data['name']
+            relationships_data = sig_obj_data.get('relationships', [])
+            
+            if not relationships_data:
+                continue
+            
+            # Find the object in the release (case-insensitive)
+            if obj_name.lower() not in source_objects_map:
+                log(f"        ⚠️  Object '{obj_name}' not found for relationship import")
+                continue
+            
+            source_obj = source_objects_map[obj_name.lower()]
+            
+            # Get existing relationships for this object to avoid duplicates
+            try:
+                existing_relationships = source_obj.relationships
+                existing_rel_names = {rel.name.lower() for rel in existing_relationships}
+            except:
+                existing_rel_names = set()
+            
+            # Create each relationship
+            for rel_data in relationships_data:
+                rel_name = rel_data['name']
+                ref_object_name = rel_data['ref_object_name']
+                driving_key = rel_data.get('driving_key', False)
+                rel_attributes = rel_data.get('attributes', [])
+                
+                # Check if relationship already exists
+                if rel_name.lower() in existing_rel_names:
+                    log(f"        ℹ️  Relationship '{rel_name}' already exists on '{obj_name}'")
+                    skipped += 1
+                    continue
+                
+                # Find the referenced object (case-insensitive)
+                if ref_object_name.lower() not in source_objects_map:
+                    log(f"        ⚠️  Referenced object '{ref_object_name}' not found for relationship '{rel_name}'")
+                    failed += 1
+                    continue
+                
+                ref_obj = source_objects_map[ref_object_name.lower()]
+                
+                try:
+                    # Build the attribute pairs for the relationship
+                    attribute_pairs = []
+                    for rel_attr in rel_attributes:
+                        from_attr_name = rel_attr['from_attribute']
+                        to_attr_name = rel_attr['to_attribute']
+                        
+                        # Get the attribute objects (case-insensitive)
+                        from_attr = source_obj.get_attribute(from_attr_name, check=False)
+                        to_attr = ref_obj.get_attribute(to_attr_name, check=False)
+                        
+                        if from_attr and to_attr:
+                            attribute_pairs.append((from_attr, to_attr))
+                        else:
+                            if not from_attr:
+                                log(f"        ⚠️  Attribute '{from_attr_name}' not found on '{obj_name}'")
+                            if not to_attr:
+                                log(f"        ⚠️  Attribute '{to_attr_name}' not found on '{ref_object_name}'")
+                    
+                    if not attribute_pairs:
+                        log(f"        ⚠️  No valid attribute pairs for relationship '{rel_name}'")
+                        failed += 1
+                        continue
+                    
+                    # Create the relationship
+                    source_obj.create_relationship(
+                        ref_object=ref_obj,
+                        attributes=attribute_pairs,
+                        name=rel_name,
+                        driving_key=driving_key
+                    )
+                    created += 1
+                    log(f"        ✓ Created relationship '{rel_name}' on '{obj_name}' -> '{ref_object_name}'")
+                    
+                except Exception as e:
+                    log(f"        ⚠️  Failed to create relationship '{rel_name}': {e}")
+                    failed += 1
+    
+    except Exception as e:
+        log(f"        ⚠️  Error applying relationships: {e}")
+    
+    return created, skipped, failed
+
+
 def create_releases_for_source(source: Source, releases: List[Dict], skip_existing: bool = True) -> Tuple[int, int]:
     """Create releases for a source
     
@@ -1300,7 +1406,15 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
                                                 total_signature_objects_failed += failed
                                                 log(f"    ✓ Applied {applied} split attribute key(s), {skipped} unchanged, {failed} failed")
                                     
-                                    # Step 3: Save the release model
+                                    if release_data.get('signature_objects'):
+                                        log(f"    ⏳ Creating relationships in release {release_data['number']}...")
+                                        created, skipped, failed = apply_relationships_to_release(
+                                            matching_release,
+                                            release_data['signature_objects']
+                                        )
+                                        log(f"    ✓ Created {created} relationship(s), {skipped} skipped, {failed} failed")
+                                    
+                                    # Step 3: Save the release model (AFTER relationships)
                                     if release_data.get('signature_objects'):
                                         try:
                                             log(f"    ⏳ Saving release model {release_data['number']}...")
@@ -1452,6 +1566,14 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
                                         total_signature_objects_skipped += skipped
                                         total_signature_objects_failed += failed
                                         log(f"    ✓ Applied {applied} split attribute key(s), {skipped} unchanged, {failed} failed")
+                            
+                            if release_data.get('signature_objects'):
+                                log(f"    ⏳ Creating relationships in release {release_data['number']}...")
+                                created, skipped, failed = apply_relationships_to_release(
+                                    matching_release,
+                                    release_data['signature_objects']
+                                )
+                                log(f"    ✓ Created {created} relationship(s), {skipped} skipped, {failed} failed")
                             
                             # Step 3: Save the release model
                             if release_data.get('signature_objects'):
