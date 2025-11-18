@@ -16,7 +16,7 @@ from vaultspeed_sdk.source.objects import get_source_objects, fetch_source_objec
 from vaultspeed_sdk.source.object import get_object
 
 # Logging control - set to False to show only final summaries
-VERBOSE = False
+VERBOSE = True
 
 def log(msg):
     """Print intermediate progress messages only if VERBOSE is True"""
@@ -854,12 +854,26 @@ def apply_relationships_to_release(release, signature_objects_data: List[Dict]) 
         source_objects = release.objects
         source_objects_map = {obj.name.lower(): obj for obj in source_objects}
         
+        # Build a map of parent objects for split objects
+        split_parent_map = {}
+        for sig_obj_data in signature_objects_data:
+            if sig_obj_data.get('is_split') and sig_obj_data.get('split_info'):
+                split_name = sig_obj_data['name'].lower()
+                parent_name = sig_obj_data['split_info'].get('parent_table_name', '').lower()
+                if parent_name:
+                    split_parent_map[split_name] = parent_name
+        
+        total_relationships = sum(len(obj.get('relationships', [])) for obj in signature_objects_data)
+        log(f"        Found {total_relationships} relationship(s) to process across {len(signature_objects_data)} object(s)")
+        
         for sig_obj_data in signature_objects_data:
             obj_name = sig_obj_data['name']
             relationships_data = sig_obj_data.get('relationships', [])
             
             if not relationships_data:
                 continue
+            
+            log(f"        Processing {len(relationships_data)} relationship(s) for object '{obj_name}'")
             
             # Find the object in the release (case-insensitive)
             if obj_name.lower() not in source_objects_map:
@@ -871,9 +885,41 @@ def apply_relationships_to_release(release, signature_objects_data: List[Dict]) 
             # Get existing relationships for this object to avoid duplicates
             try:
                 existing_relationships = source_obj.relationships
-                existing_rel_names = {rel.name.lower() for rel in existing_relationships}
+                # Build a set of existing relationship signatures (name + ref_object + attributes)
+                existing_rel_signatures = set()
+                for rel in existing_relationships:
+                    # Create a signature: rel_name|ref_object|from_attr1:to_attr1,from_attr2:to_attr2,...
+                    attr_pairs = []
+                    try:
+                        for rel_attr in rel.attributes:
+                            attr_pairs.append(f"{rel_attr.attribute_name.lower()}:{rel_attr.ref_attribute_name.lower()}")
+                    except:
+                        pass
+                    signature = f"{rel.name.lower()}|{rel.ref_object_name.lower()}|{','.join(sorted(attr_pairs))}"
+                    existing_rel_signatures.add(signature)
             except:
-                existing_rel_names = set()
+                existing_rel_signatures = set()
+            
+            # If this is a split object, also check parent's relationships to avoid duplicates
+            parent_rel_signatures = set()
+            if obj_name.lower() in split_parent_map:
+                parent_name = split_parent_map[obj_name.lower()]
+                if parent_name in source_objects_map:
+                    try:
+                        parent_obj = source_objects_map[parent_name]
+                        parent_relationships = parent_obj.relationships
+                        for rel in parent_relationships:
+                            attr_pairs = []
+                            try:
+                                for rel_attr in rel.attributes:
+                                    attr_pairs.append(f"{rel_attr.attribute_name.lower()}:{rel_attr.ref_attribute_name.lower()}")
+                            except:
+                                pass
+                            # Create signature based on structure, not name (parent might have different name)
+                            signature = f"{rel.ref_object_name.lower()}|{','.join(sorted(attr_pairs))}"
+                            parent_rel_signatures.add(signature)
+                    except Exception as e:
+                        log(f"        ⚠️  Could not check parent relationships: {e}")
             
             # Create each relationship
             for rel_data in relationships_data:
@@ -882,11 +928,25 @@ def apply_relationships_to_release(release, signature_objects_data: List[Dict]) 
                 driving_key = rel_data.get('driving_key', False)
                 rel_attributes = rel_data.get('attributes', [])
                 
-                # Check if relationship already exists
-                if rel_name.lower() in existing_rel_names:
+                # Build signature for this relationship to check for exact duplicates
+                attr_pairs = []
+                for rel_attr in rel_attributes:
+                    attr_pairs.append(f"{rel_attr['from_attribute'].lower()}:{rel_attr['to_attribute'].lower()}")
+                rel_signature = f"{rel_name.lower()}|{ref_object_name.lower()}|{','.join(sorted(attr_pairs))}"
+                
+                # Check if relationship already exists (by signature, not just name)
+                if rel_signature in existing_rel_signatures:
                     log(f"        ℹ️  Relationship '{rel_name}' already exists on '{obj_name}'")
                     skipped += 1
                     continue
+                
+                # For split objects, check if parent has same relationship structure (would create duplicate FK)
+                if parent_rel_signatures:
+                    parent_check_signature = f"{ref_object_name.lower()}|{','.join(sorted(attr_pairs))}"
+                    if parent_check_signature in parent_rel_signatures:
+                        log(f"        ℹ️  Skipping relationship '{rel_name}' on split '{obj_name}' (parent has same FK structure)")
+                        skipped += 1
+                        continue
                 
                 # Find the referenced object (case-insensitive)
                 if ref_object_name.lower() not in source_objects_map:
@@ -898,14 +958,19 @@ def apply_relationships_to_release(release, signature_objects_data: List[Dict]) 
                 
                 try:
                     # Build the attribute pairs for the relationship
+                    source_obj_attrs = source_obj.attributes
+                    source_obj_attr_map = {attr.name.lower(): attr for attr in source_obj_attrs}
+                    ref_obj_attrs = ref_obj.attributes
+                    ref_obj_attr_map = {attr.name.lower(): attr for attr in ref_obj_attrs}
+                    
                     attribute_pairs = []
                     for rel_attr in rel_attributes:
                         from_attr_name = rel_attr['from_attribute']
                         to_attr_name = rel_attr['to_attribute']
                         
                         # Get the attribute objects (case-insensitive)
-                        from_attr = source_obj.get_attribute(from_attr_name, check=False)
-                        to_attr = ref_obj.get_attribute(to_attr_name, check=False)
+                        from_attr = source_obj_attr_map.get(from_attr_name.lower())
+                        to_attr = ref_obj_attr_map.get(to_attr_name.lower())
                         
                         if from_attr and to_attr:
                             attribute_pairs.append((from_attr, to_attr))
