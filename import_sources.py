@@ -1485,18 +1485,21 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
                                     
                                     # Step 3: Save the release model (AFTER relationships)
                                     if release_data.get('signature_objects'):
-                                        try:
-                                            log(f"    ⏳ Saving release model {release_data['number']}...")
-                                            matching_release.save_model()
-                                            log(f"    ✓ Release model saved")
-                                        except Exception as e:
-                                            print(f"\n❌ Could not save release model: {e}")
-                                            print(f"\n⚠️  MANUAL INTERVENTION REQUIRED")
-                                            print(f"    The release model could not be saved automatically.")
-                                            print(f"    Please fix the issue manually in the VaultSpeed UI.")
-                                            print(f"    Once fixed, the script will continue with the remaining configuration.\n")
-                                            input("Press Enter once you've fixed the issue in the UI to continue...")
-                                            print(f"    ✓ Continuing with remaining configuration...\n")
+                                        save_successful = False
+                                        while not save_successful:
+                                            try:
+                                                log(f"    ⏳ Saving release model {release_data['number']}...")
+                                                matching_release.save_model()
+                                                log(f"    ✓ Release model saved")
+                                                save_successful = True
+                                            except Exception as e:
+                                                print(f"\n❌ Could not save release model: {e}")
+                                                print(f"\n⚠️  MANUAL INTERVENTION REQUIRED")
+                                                print(f"    The release model could not be saved automatically.")
+                                                print(f"    Please fix the issue manually in the VaultSpeed UI.")
+                                                print(f"    Once fixed, press Enter to retry saving the release.\n")
+                                                input("Press Enter to retry...")
+                                                print(f"    🔄 Retrying save...\n")
                                     
                                     # Step 4: Apply hub types (after save)
                                     if release_data.get('hubs'):
@@ -1652,18 +1655,21 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
                             
                             # Step 3: Save the release model
                             if release_data.get('signature_objects'):
-                                try:
-                                    log(f"    ⏳ Saving release model {release_data['number']}...")
-                                    matching_release.save_model()
-                                    log(f"    ✓ Release model saved")
-                                except Exception as e:
-                                    print(f"\n❌ Could not save release model: {e}")
-                                    print(f"\n⚠️  MANUAL INTERVENTION REQUIRED")
-                                    print(f"    The release model could not be saved automatically.")
-                                    print(f"    Please fix the issue manually in the VaultSpeed UI.")
-                                    print(f"    Once fixed, the script will continue with the remaining configuration.\n")
-                                    input("Press Enter once you've fixed the issue in the UI to continue...")
-                                    print(f"    ✓ Continuing with remaining configuration...\n")
+                                save_successful = False
+                                while not save_successful:
+                                    try:
+                                        log(f"    ⏳ Saving release model {release_data['number']}...")
+                                        matching_release.save_model()
+                                        log(f"    ✓ Release model saved")
+                                        save_successful = True
+                                    except Exception as e:
+                                        print(f"\n❌ Could not save release model: {e}")
+                                        print(f"\n⚠️  MANUAL INTERVENTION REQUIRED")
+                                        print(f"    The release model could not be saved automatically.")
+                                        print(f"    Please fix the issue manually in the VaultSpeed UI.")
+                                        print(f"    Once fixed, press Enter to retry saving the release.\n")
+                                        input("Press Enter to retry...")
+                                        print(f"    🔄 Retrying save...\n")
                             
                             # Step 4: Apply hub types (after save)
                             if release_data.get('hubs'):
