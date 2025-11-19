@@ -1490,7 +1490,13 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
                                             matching_release.save_model()
                                             log(f"    ✓ Release model saved")
                                         except Exception as e:
-                                            log(f"    ⚠️  Could not save release model: {e}")
+                                            print(f"\n❌ Could not save release model: {e}")
+                                            print(f"\n⚠️  MANUAL INTERVENTION REQUIRED")
+                                            print(f"    The release model could not be saved automatically.")
+                                            print(f"    Please fix the issue manually in the VaultSpeed UI.")
+                                            print(f"    Once fixed, the script will continue with the remaining configuration.\n")
+                                            input("Press Enter once you've fixed the issue in the UI to continue...")
+                                            print(f"    ✓ Continuing with remaining configuration...\n")
                                     
                                     # Step 4: Apply hub types (after save)
                                     if release_data.get('hubs'):
@@ -1651,7 +1657,13 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
                                     matching_release.save_model()
                                     log(f"    ✓ Release model saved")
                                 except Exception as e:
-                                    log(f"    ⚠️  Could not save release model: {e}")
+                                    print(f"\n❌ Could not save release model: {e}")
+                                    print(f"\n⚠️  MANUAL INTERVENTION REQUIRED")
+                                    print(f"    The release model could not be saved automatically.")
+                                    print(f"    Please fix the issue manually in the VaultSpeed UI.")
+                                    print(f"    Once fixed, the script will continue with the remaining configuration.\n")
+                                    input("Press Enter once you've fixed the issue in the UI to continue...")
+                                    print(f"    ✓ Continuing with remaining configuration...\n")
                             
                             # Step 4: Apply hub types (after save)
                             if release_data.get('hubs'):
