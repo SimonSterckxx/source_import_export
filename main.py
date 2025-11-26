@@ -12,7 +12,7 @@ from vaultspeed_sdk.project import Project, get_projects
 from vaultspeed_sdk.source.source import Source, get_sources
 
 # Import functions from existing scripts
-from export_sources import export_project_and_sources_to_yaml
+from export_sources import export_project_and_sources_to_yaml, prompt_case_conversion
 from import_sources import import_project, import_sources
 
 
@@ -110,13 +110,16 @@ def export_full_project(client: Client):
         
         print(f"✓ Found {len(sources)} source(s)")
         
+        # Ask user about case conversion for patterns
+        auto_convert_case = prompt_case_conversion()
+        
         # Prepare file naming
         project_name_safe = selected_project.name.replace(' ', '_').replace('/', '_')
         yaml_filename = f"project_{project_name_safe}.yaml"
         
         # Export project and all source data to YAML
         print(f"\n⏳ Exporting project and sources to YAML...")
-        export_project_and_sources_to_yaml(selected_project, sources, yaml_filename)
+        export_project_and_sources_to_yaml(selected_project, sources, yaml_filename, auto_convert_case=auto_convert_case)
         
         print(f"\n{'='*60}")
         print("EXPORT COMPLETE")
@@ -206,13 +209,16 @@ def export_single_source(client: Client):
         
         selected_source = sources[source_idx]
         
+        # Ask user about case conversion for patterns
+        auto_convert_case = prompt_case_conversion()
+        
         # Prepare file naming
         source_name_safe = selected_source.name.replace(' ', '_').replace('/', '_')
         yaml_filename = f"source_{source_name_safe}.yaml"
         
         # Export single source (without project parameters)
         print(f"\n⏳ Exporting source '{selected_source.name}' to YAML...")
-        export_project_and_sources_to_yaml(selected_project, [selected_source], yaml_filename, include_project_parameters=False)
+        export_project_and_sources_to_yaml(selected_project, [selected_source], yaml_filename, include_project_parameters=False, auto_convert_case=auto_convert_case)
         
         print(f"\n{'='*60}")
         print("EXPORT COMPLETE")

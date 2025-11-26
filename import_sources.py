@@ -16,7 +16,7 @@ from vaultspeed_sdk.source.objects import get_source_objects, fetch_source_objec
 from vaultspeed_sdk.source.object import get_object
 
 # Logging control - set to False to show only final summaries
-VERBOSE = False
+VERBOSE = True
 
 def log(msg):
     """Print intermediate progress messages only if VERBOSE is True"""
