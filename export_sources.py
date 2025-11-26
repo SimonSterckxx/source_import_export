@@ -17,65 +17,7 @@ def log(msg):
         print(msg)
 
 
-def prompt_case_conversion():
-    """Prompt user if they're changing OBJECT_NAMES_CASE_SENSITIVE parameter
-    
-    Returns:
-        True if conversion needed, False otherwise
-    """
-    print("\n" + "="*60)
-    print("PATTERN CASE CONVERSION")
-    print("="*60)
-    print("Are you changing the OBJECT_NAMES_CASE_SENSITIVE parameter")
-    print("in the target environment?")
-    print()
-    
-    while True:
-        response = input("Changing OBJECT_NAMES_CASE_SENSITIVE? (yes/no) [no]: ").strip().lower()
-        if response == '' or response == 'n' or response == 'no':
-            return False
-        elif response == 'y' or response == 'yes':
-            print("Patterns will be automatically converted to opposite case")
-            return True
-        else:
-            print("Invalid response. Please enter 'yes' or 'no'.")
-
-
-def detect_pattern_case(patterns: List[str]) -> str:
-    """Detect if patterns are predominantly uppercase or lowercase
-    
-    Args:
-        patterns: List of pattern strings to analyze
-    
-    Returns:
-        'upper' if predominantly uppercase, 'lower' if predominantly lowercase
-    """
-    if not patterns:
-        return 'lower'  # Default to lower if no patterns
-    
-    uppercase_count = 0
-    lowercase_count = 0
-    
-    for pattern in patterns:
-        # Only count alphabetic characters
-        alpha_chars = [c for c in pattern if c.isalpha()]
-        if not alpha_chars:
-            continue
-            
-        upper_in_pattern = sum(1 for c in alpha_chars if c.isupper())
-        lower_in_pattern = sum(1 for c in alpha_chars if c.islower())
-        
-        if upper_in_pattern > lower_in_pattern:
-            uppercase_count += 1
-        elif lower_in_pattern > upper_in_pattern:
-            lowercase_count += 1
-    
-    # Return the predominant case
-    return 'upper' if uppercase_count > lowercase_count else 'lower'
-
-
-
-def export_project_and_sources_to_yaml(project: Project, sources: List[Source], filename: str, include_project_parameters: bool = True, auto_convert_case: bool = False):
+def export_project_and_sources_to_yaml(project: Project, sources: List[Source], filename: str, include_project_parameters: bool = True):
     """Export project metadata, parameters, and all source data to a single YAML file
     
     Args:
@@ -83,43 +25,7 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
         sources: List of sources to export
         filename: Output YAML filename
         include_project_parameters: If False, only exports project name/description (useful for single source exports)
-        auto_convert_case: If True, automatically detect and convert pattern case to opposite
     """
-    
-    # If auto_convert_case is True, first collect all patterns to detect current case
-    convert_pattern_case = None
-    if auto_convert_case:
-        log(f"  ⏳ Analyzing pattern case...")
-        all_patterns = []
-        for source in sources:
-            try:
-                # Collect object exclusion patterns
-                for exclusion in source.object_exclusions:
-                    all_patterns.append(exclusion.pattern)
-            except:
-                pass
-            try:
-                # Collect attribute exclusion patterns
-                for exclusion in source.attribute_exclusions:
-                    all_patterns.append(exclusion.pattern)
-            except:
-                pass
-            try:
-                # Collect name removal patterns
-                for pattern in source.name_removal_patterns:
-                    all_patterns.append(pattern.pattern)
-            except:
-                pass
-        
-        # Detect current case and set opposite
-        if all_patterns:
-            current_case = detect_pattern_case(all_patterns)
-            convert_pattern_case = 'lower' if current_case == 'upper' else 'upper'
-            case_from = "UPPERCASE" if current_case == 'upper' else "lowercase"
-            case_to = "lowercase" if current_case == 'upper' else "UPPERCASE"
-            log(f"  Detected {case_from} patterns, will convert to {case_to}")
-        else:
-            log(f"  No patterns found to convert")
     
     export_data = {
         'project': {
@@ -232,15 +138,8 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
         try:
             exclusions = source.object_exclusions
             for exclusion in exclusions:
-                pattern = exclusion.pattern
-                # Convert case if requested
-                if convert_pattern_case == 'upper':
-                    pattern = pattern.upper()
-                elif convert_pattern_case == 'lower':
-                    pattern = pattern.lower()
-                
                 source_data['object_exclusions'].append({
-                    'pattern': pattern,
+                    'pattern': exclusion.pattern,
                     'reason': exclusion.reason
                 })
                 total_obj_exclusions += 1
@@ -251,15 +150,8 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
         try:
             exclusions = source.attribute_exclusions
             for exclusion in exclusions:
-                pattern = exclusion.pattern
-                # Convert case if requested
-                if convert_pattern_case == 'upper':
-                    pattern = pattern.upper()
-                elif convert_pattern_case == 'lower':
-                    pattern = pattern.lower()
-                
                 source_data['attribute_exclusions'].append({
-                    'pattern': pattern,
+                    'pattern': exclusion.pattern,
                     'reason': exclusion.reason
                 })
                 total_attr_exclusions += 1
@@ -270,15 +162,8 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
         try:
             patterns = source.name_removal_patterns
             for pattern in patterns:
-                pattern_str = pattern.pattern
-                # Convert case if requested
-                if convert_pattern_case == 'upper':
-                    pattern_str = pattern_str.upper()
-                elif convert_pattern_case == 'lower':
-                    pattern_str = pattern_str.lower()
-                
                 source_data['name_removal_patterns'].append({
-                    'pattern': pattern_str,
+                    'pattern': pattern.pattern,
                     'reason': pattern.reason
                 })
                 total_name_patterns += 1
@@ -569,9 +454,6 @@ def main():
     
     print(f"\n⏳ Exporting project '{selected_project.name}'...")
     
-    # Ask user about case conversion for patterns
-    auto_convert_case = prompt_case_conversion()
-    
     # Get sources for the selected project
     print(f"\n⏳ Fetching sources from project '{selected_project.name}'...")
     
@@ -623,7 +505,7 @@ def main():
     
     # Export project and all source data to YAML
     print(f"\n⏳ Exporting project and sources to YAML...")
-    export_project_and_sources_to_yaml(selected_project, sources, yaml_filename, auto_convert_case=auto_convert_case)
+    export_project_and_sources_to_yaml(selected_project, sources, yaml_filename)
     
     print(f"\n{'='*60}")
     print("EXPORT SUMMARY")

@@ -14,7 +14,7 @@ from vaultspeed_sdk.models.metadata.hub_type import HubTypes
 from vaultspeed_sdk.source.release import ReleaseParts, create_source_release, get_source_releases
 from vaultspeed_sdk.source.objects import get_source_objects, fetch_source_objects
 from vaultspeed_sdk.source.object import get_object
-
+from vaultspeed_sdk.system import System
 # Logging control - set to False to show only final summaries
 VERBOSE = True
 
@@ -22,6 +22,66 @@ def log(msg):
     """Print intermediate progress messages only if VERBOSE is True"""
     if VERBOSE:
         print(msg)
+
+
+def get_object_names_case_sensitive(system: System) -> str:
+    """Get the OBJECT_NAMES_CASE_SENSITIVE parameter value
+    
+    Args:
+        system: The VaultSpeed system
+    
+    Returns:
+        'UPPER', 'LOWER', or 'EXACT' based on the parameter value. Returns 'EXACT' if not found.
+    """
+    try:
+        parameters = system.parameters
+        for param in parameters:
+            log(param.name)
+            if param.name == 'OBJECT_NAMES_CASE_SENSITIVE':
+                log(param.value)
+                return str(param.value).upper()
+    except Exception as e:
+        log(f"    ⚠️  Could not read OBJECT_NAMES_CASE_SENSITIVE parameter: {e}")    
+    return 'EXACT'
+
+def convert_pattern_case(pattern: str, case_mode: str) -> str:
+    """Convert pattern to the appropriate case based on OBJECT_NAMES_CASE_SENSITIVE setting
+    
+    Args:
+        pattern: The pattern string to convert
+        case_mode: 'UPPER', 'LOWER', or 'EXACT'
+    
+    Returns:
+        Converted pattern string
+    """
+    if case_mode == 'UPPER':
+        return pattern.upper()
+    elif case_mode == 'LOWER':
+        return pattern.lower()
+    else:  # EXACT
+        return pattern
+
+
+def convert_patterns_in_list(patterns: List[Dict], case_mode: str) -> List[Dict]:
+    """Convert all patterns in a list to the appropriate case
+    
+    Args:
+        patterns: List of pattern dictionaries with 'pattern' key
+        case_mode: 'UPPER', 'LOWER', or 'EXACT'
+    
+    Returns:
+        List of pattern dictionaries with converted patterns
+    """
+    if case_mode == 'EXACT':
+        return patterns
+    
+    converted = []
+    for p in patterns:
+        converted_pattern = p.copy()
+        converted_pattern['pattern'] = convert_pattern_case(p['pattern'], case_mode)
+        converted.append(converted_pattern)
+    
+    return converted
 
 
 def read_project_yaml(filename: str) -> Dict[str, Any]:
@@ -40,13 +100,11 @@ def apply_parameters_to_project(project: Project, parameters: List[Dict]) -> Tup
     applied = 0
     skipped = 0
     unchanged = 0
-    max_passes = 5  # Maximum number of passes to try
+    max_passes = 5
     
     try:
-        # Get project parameters
         project_params = project.parameters
         
-        # Track which parameters still need to be set
         pending_params = []
         for param_data in parameters:
             param_name = param_data['name']
@@ -1311,7 +1369,7 @@ def import_project(client: Client, yaml_file: str) -> Project:
     return target_project
 
 
-def import_sources(client: Client, yaml_file: str, target_project: Project = None):
+def import_sources(client: Client, yaml_file: str, target_project: Project = None, system: System = None):
     """Import sources from YAML file
     
     Args:
@@ -1409,6 +1467,43 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
     db_links = get_database_links(client)
     db_link_map = {link.name: link for link in db_links}
     log(f"✓ Found {len(db_links)} database link(s)")
+    
+    # Detect OBJECT_NAMES_CASE_SENSITIVE parameter and convert patterns if needed
+    log(f"\n⏳ Checking OBJECT_NAMES_CASE_SENSITIVE parameter...")
+    case_mode = get_object_names_case_sensitive(system)
+    log(f"✓ OBJECT_NAMES_CASE_SENSITIVE is set to: {case_mode}")
+    
+    if case_mode != 'EXACT':
+        log(f"  Converting patterns to {case_mode}CASE...")
+        patterns_converted = 0
+        for source_data in sources_data:
+            # Convert object exclusions
+            if source_data.get('object_exclusions'):
+                source_data['object_exclusions'] = convert_patterns_in_list(
+                    source_data['object_exclusions'], 
+                    case_mode
+                )
+                patterns_converted += len(source_data['object_exclusions'])
+            
+            # Convert attribute exclusions
+            if source_data.get('attribute_exclusions'):
+                source_data['attribute_exclusions'] = convert_patterns_in_list(
+                    source_data['attribute_exclusions'], 
+                    case_mode
+                )
+                patterns_converted += len(source_data['attribute_exclusions'])
+            
+            # Convert name removal patterns
+            if source_data.get('name_removal_patterns'):
+                source_data['name_removal_patterns'] = convert_patterns_in_list(
+                    source_data['name_removal_patterns'], 
+                    case_mode
+                )
+                patterns_converted += len(source_data['name_removal_patterns'])
+        
+        log(f"✓ Converted {patterns_converted} pattern(s) to {case_mode}CASE")
+    else:
+        log(f"  Patterns will be imported as-is (EXACT case matching)")
     
     # Ask user about duplicate handling
     duplicates = [src for src in sources_data if src['source_name'] in existing_source_names]
@@ -1907,13 +2002,14 @@ def main():
             if has_sources:
                 log("⚠️  Skipping source import")
             return
+        system = System(client)
     
     # Import sources if present
     if has_sources:
         log(f"\n{'=' * 60}")
         log("IMPORTING SOURCES")
         log(f"{'=' * 60}")
-        import_sources(client, yaml_file, target_project=target_project)
+        import_sources(client, yaml_file, target_project=target_project, system=system)
 
 
 if __name__ == "__main__":
