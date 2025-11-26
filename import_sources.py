@@ -778,21 +778,65 @@ def apply_signature_objects_to_release(release, signature_objects_data: List[Dic
                         # First, check current state of all attributes
                         current_pk_attrs = set()
                         current_bk_attrs = set()
+                        current_universal_id_attrs = set()
+                        current_non_historic_attrs = set()
+                        current_mass_storage_attrs = set()
+                        current_unique_key_attrs = set()
+                        current_subsequence_attrs = set()
+                        current_modification_attrs = set()
+                        current_unique_id_attrs = set()
+                        
                         for attr in obj_attributes:
                             if hasattr(attr, 'primary_key') and attr.primary_key:
                                 current_pk_attrs.add(attr.name.lower())
                             if hasattr(attr, 'business_key') and attr.business_key:
                                 current_bk_attrs.add(attr.name.lower())
+                            if hasattr(attr, 'universal_identifier') and attr.universal_identifier:
+                                current_universal_id_attrs.add(attr.name.lower())
+                            if hasattr(attr, 'non_historic') and attr.non_historic:
+                                current_non_historic_attrs.add(attr.name.lower())
+                            if hasattr(attr, 'mass_storage') and attr.mass_storage:
+                                current_mass_storage_attrs.add(attr.name.lower())
+                            if hasattr(attr, 'unique_key') and attr.unique_key:
+                                current_unique_key_attrs.add(attr.name.lower())
+                            if hasattr(attr, 'subsequence_attribute') and attr.subsequence_attribute:
+                                current_subsequence_attrs.add(attr.name.lower())
+                            if hasattr(attr, 'modification_attribute') and attr.modification_attribute:
+                                current_modification_attrs.add(attr.name.lower())
+                            if hasattr(attr, 'unique_identifier') and attr.unique_identifier:
+                                current_unique_id_attrs.add(attr.name.lower())
                         
                         # Build target state from YAML
                         target_pk_attrs = set()
                         target_bk_attrs = set()
+                        target_universal_id_attrs = set()
+                        target_non_historic_attrs = set()
+                        target_mass_storage_attrs = set()
+                        target_unique_key_attrs = set()
+                        target_subsequence_attrs = set()
+                        target_modification_attrs = set()
+                        target_unique_id_attrs = set()
+                        
                         for attr_data in sig_obj_data['attributes']:
                             attr_name = attr_data['name']
                             if attr_data.get('primary_key'):
                                 target_pk_attrs.add(attr_name.lower())
                             if attr_data.get('business_key'):
                                 target_bk_attrs.add(attr_name.lower())
+                            if attr_data.get('universal_identifier'):
+                                target_universal_id_attrs.add(attr_name.lower())
+                            if attr_data.get('non_historic'):
+                                target_non_historic_attrs.add(attr_name.lower())
+                            if attr_data.get('mass_storage'):
+                                target_mass_storage_attrs.add(attr_name.lower())
+                            if attr_data.get('unique_key'):
+                                target_unique_key_attrs.add(attr_name.lower())
+                            if attr_data.get('subsequence_attribute'):
+                                target_subsequence_attrs.add(attr_name.lower())
+                            if attr_data.get('modification_attribute'):
+                                target_modification_attrs.add(attr_name.lower())
+                            if attr_data.get('unique_identifier'):
+                                target_unique_id_attrs.add(attr_name.lower())
                         
                         # Apply changes only where needed
                         for attr_data in sig_obj_data['attributes']:
@@ -812,6 +856,48 @@ def apply_signature_objects_to_release(release, signature_objects_data: List[Dic
                                     target_bk = attr_name.lower() in target_bk_attrs
                                     if attr.business_key != target_bk:
                                         attr.business_key = target_bk
+                                
+                                # Set universal_identifier based on target state
+                                if hasattr(attr, 'universal_identifier'):
+                                    target_universal_id = attr_name.lower() in target_universal_id_attrs
+                                    if attr.universal_identifier != target_universal_id:
+                                        attr.universal_identifier = target_universal_id
+                                
+                                # Set non_historic based on target state
+                                if hasattr(attr, 'non_historic'):
+                                    target_non_historic = attr_name.lower() in target_non_historic_attrs
+                                    if attr.non_historic != target_non_historic:
+                                        attr.non_historic = target_non_historic
+                                
+                                # Set mass_storage based on target state
+                                if hasattr(attr, 'mass_storage'):
+                                    target_mass_storage = attr_name.lower() in target_mass_storage_attrs
+                                    if attr.mass_storage != target_mass_storage:
+                                        attr.mass_storage = target_mass_storage
+                                
+                                # Set unique_key based on target state
+                                if hasattr(attr, 'unique_key'):
+                                    target_unique_key = attr_name.lower() in target_unique_key_attrs
+                                    # Note: unique_key doesn't have a setter, it's read-only
+                                    # This is derived from the attribute types
+                                
+                                # Set subsequence_attribute based on target state
+                                if hasattr(attr, 'subsequence_attribute'):
+                                    target_subsequence = attr_name.lower() in target_subsequence_attrs
+                                    if attr.subsequence_attribute != target_subsequence:
+                                        attr.subsequence_attribute = target_subsequence
+                                
+                                # Set modification_attribute based on target state
+                                if hasattr(attr, 'modification_attribute'):
+                                    target_modification = attr_name.lower() in target_modification_attrs
+                                    if attr.modification_attribute != target_modification:
+                                        attr.modification_attribute = target_modification
+                                
+                                # Set unique_identifier based on target state
+                                if hasattr(attr, 'unique_identifier'):
+                                    target_unique_id = attr_name.lower() in target_unique_id_attrs
+                                    if attr.unique_identifier != target_unique_id:
+                                        attr.unique_identifier = target_unique_id
                                 
                                 # Update nullable
                                 if attr_data.get('nullable') is not None and hasattr(attr, 'nullable'):

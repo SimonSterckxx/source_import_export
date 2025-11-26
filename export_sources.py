@@ -262,6 +262,13 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
                                     'nullable': attr.nullable if hasattr(attr, 'nullable') else True,
                                     'primary_key': attr.primary_key if hasattr(attr, 'primary_key') else False,
                                     'business_key': attr.business_key if hasattr(attr, 'business_key') else False,
+                                    'universal_identifier': attr.universal_identifier if hasattr(attr, 'universal_identifier') else False,
+                                    'non_historic': attr.non_historic if hasattr(attr, 'non_historic') else False,
+                                    'mass_storage': attr.mass_storage if hasattr(attr, 'mass_storage') else False,
+                                    'unique_key': attr.unique_key if hasattr(attr, 'unique_key') else False,
+                                    'subsequence_attribute': attr.subsequence_attribute if hasattr(attr, 'subsequence_attribute') else False,
+                                    'modification_attribute': attr.modification_attribute if hasattr(attr, 'modification_attribute') else False,
+                                    'unique_identifier': attr.unique_identifier if hasattr(attr, 'unique_identifier') else False,
                                     'selected': attr.selected if hasattr(attr, 'selected') else True
                                 }
                                 obj_data['attributes'].append(attr_data)
