@@ -14,7 +14,9 @@
    # On Windows: venv\Scripts\activate
    ```
 
-3. **Install dependencies**
+3. **Fill in [pip.conf](pip.conf) credentials and move it into the venv folder**
+
+4. **Install dependencies**
    ```bash
    pip install -r requirements.txt
    ```
