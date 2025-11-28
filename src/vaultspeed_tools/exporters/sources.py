@@ -1,9 +1,7 @@
 import yaml
 from typing import List, Dict, Any
-from auth import prompt_credentials, save_credentials
-from vaultspeed_sdk.client import Client, UserPasswordAuthentication
-from vaultspeed_sdk.project import Project, get_projects
-from vaultspeed_sdk.source.source import Source, get_sources
+from vaultspeed_sdk.project import Project
+from vaultspeed_sdk.source.source import Source
 from vaultspeed_sdk.source.release import get_source_releases
 from vaultspeed_sdk.source.objects import get_source_objects, fetch_source_objects
 from vaultspeed_sdk.source.object import get_objects
@@ -424,97 +422,4 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
     print(f"    - {total_sat_splits} satellite split(s)")
 
 
-def main():
-    # Get credentials
-    base_url, username, password, should_save, profile_name = prompt_credentials()
-    
-    # Initialize VaultSpeed SDK client
-    print("\n🔄 Connecting to VaultSpeed...")
-    auth = UserPasswordAuthentication(api_url=base_url, username=username, password=password)
-    client = Client(base_url=base_url, auth=auth)
-    print("✓ Connected successfully")
-    
-    if should_save:
-        save_credentials(base_url, username, password, profile_name)
-    
-    # Get all projects using SDK
-    projects = get_projects(client)
-    print(f"\nProjects ({len(projects)}):")
-    for i, project in enumerate(projects, 1):
-        print(f"  {i}. {project.name}")
-    if not projects:
-        print("No projects found")
-        return
-    
-    project_idx = int(input(f"\nSelect project (1-{len(projects)}): ").strip() or "0") - 1
-    if project_idx < 0 or project_idx >= len(projects):
-        print("Invalid project selection")
-        return
-    selected_project = projects[project_idx]
-    
-    print(f"\n⏳ Exporting project '{selected_project.name}'...")
-    
-    # Get sources for the selected project
-    print(f"\n⏳ Fetching sources from project '{selected_project.name}'...")
-    
-    # Try bulk fetch first, if it fails due to None database links, fetch manually
-    try:
-        sources = get_sources(client, selected_project.identifier)
-    except Exception as e:
-        print(f"⚠️  Bulk fetch failed: {str(e)[:100]}...")
-        
-        # Fetch sources manually from API and filter out those with None database links
-        print(f"⚠️  Attempting to fetch sources individually (skipping those without database links)...")
-        try:
-            # Use client.get_where to get sources for this project only
-            response = client.get_where(url="sources", key="project_id", value=selected_project.identifier, check=False)
-            raw_sources = response.json() if response else []
-            
-            sources = []
-            skipped_count = 0
-            for raw_src in raw_sources:
-                # Check if database_link_id is None
-                if raw_src.get('database_link_id') is None:
-                    print(f"    ⏭️  Skipping '{raw_src.get('src_name', 'Unknown')}' (no database link)")
-                    skipped_count += 1
-                    continue
-                
-                # Try to create Source object for this source
-                try:
-                    from vaultspeed_sdk.source.source import Source
-                    # Manually parse the source using SDK's internal function
-                    from vaultspeed_sdk.source.source import _parse_source
-                    source = _parse_source(client, raw_src)
-                    sources.append(source)
-                except Exception as parse_error:
-                    print(f"    ⚠️  Failed to parse '{raw_src.get('src_name', 'Unknown')}': {parse_error}")
-                    skipped_count += 1
-            
-            if skipped_count > 0:
-                print(f"✓ Loaded {len(sources)} source(s), skipped {skipped_count} source(s) with issues")
-            
-        except Exception as manual_error:
-            print(f"❌ Manual fetch also failed: {manual_error}")
-            sources = []
-    
-    print(f"✓ Found {len(sources)} source(s)")
-    
-    # Prepare file naming
-    project_name_safe = selected_project.name.replace(' ', '_').replace('/', '_')
-    yaml_filename = f"project_{project_name_safe}.yaml"
-    
-    # Export project and all source data to YAML
-    print(f"\n⏳ Exporting project and sources to YAML...")
-    export_project_and_sources_to_yaml(selected_project, sources, yaml_filename)
-    
-    print(f"\n{'='*60}")
-    print("EXPORT SUMMARY")
-    print(f"{'='*60}")
-    print(f"Project: {selected_project.name}")
-    print(f"Output File: {yaml_filename}")
-    print(f"{'='*60}")
-
-
-if __name__ == "__main__":
-    main()
 

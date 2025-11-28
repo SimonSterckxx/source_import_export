@@ -1,8 +1,7 @@
 import yaml
 import csv
 from typing import Dict, List, Tuple, Any
-from auth import prompt_credentials, save_credentials
-from vaultspeed_sdk.client import Client, UserPasswordAuthentication
+from vaultspeed_sdk.client import Client
 from vaultspeed_sdk.project import Project, get_projects, create_project
 from vaultspeed_sdk.source.source import Source, get_sources
 from vaultspeed_sdk.database_link import DatabaseLink, get_database_links
@@ -1939,78 +1938,3 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
     log(f"{'=' * 60}")
 
 
-def main():
-    log("=" * 60)
-    log("IMPORT PROJECT AND SOURCES FROM YAML")
-    log("=" * 60)
-    
-    # Get YAML filename
-    yaml_file = input("\nEnter YAML filename to import: ").strip()
-    if not yaml_file:
-        log("No filename provided")
-        return
-    
-    # Get credentials
-    base_url, username, password, should_save, profile_name = prompt_credentials()
-    
-    # Initialize VaultSpeed SDK client
-    log("\n🔄 Connecting to VaultSpeed...")
-    auth = UserPasswordAuthentication(api_url=base_url, username=username, password=password)
-    client = Client(base_url=base_url, auth=auth)
-    log("✓ Connected successfully")
-    
-    if should_save:
-        save_credentials(base_url, username, password, profile_name)
-    
-    # Read YAML file
-    log(f"\n⏳ Reading YAML file...")
-    try:
-        yaml_data = read_sources_yaml(yaml_file)
-        has_project = 'project' in yaml_data
-        has_sources = 'sources' in yaml_data
-        
-        if not has_project and not has_sources:
-            log("❌ Error: YAML file must contain 'project' and/or 'sources' sections")
-            return
-            
-        log(f"✓ Found YAML with:")
-        if has_project:
-            project_data = yaml_data.get('project', {})
-            print(f"  - Project: {project_data.get('name', 'Unknown')}")
-            log(f"    - {len(project_data.get('parameters', []))} parameter(s)")
-        if has_sources:
-            sources_data = yaml_data.get('sources', [])
-            log(f"  - {len(sources_data)} source(s)")
-            
-    except FileNotFoundError as e:
-        log(f"❌ Error: {e}")
-        return
-    except Exception as e:
-        log(f"❌ Error reading YAML file: {e}")
-        return
-    
-    # Import project if present
-    target_project = None
-    if has_project:
-        log(f"\n{'=' * 60}")
-        log("IMPORTING PROJECT")
-        log(f"{'=' * 60}")
-        target_project = import_project(client, yaml_file)
-        
-        if target_project is None:
-            log("\n⚠️  Project import failed or was cancelled")
-            if has_sources:
-                log("⚠️  Skipping source import")
-            return
-        system = System(client)
-    
-    # Import sources if present
-    if has_sources:
-        log(f"\n{'=' * 60}")
-        log("IMPORTING SOURCES")
-        log(f"{'=' * 60}")
-        import_sources(client, yaml_file, target_project=target_project, system=system)
-
-
-if __name__ == "__main__":
-    main()

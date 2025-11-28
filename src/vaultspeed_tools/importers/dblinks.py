@@ -3,7 +3,7 @@
 
 import yaml
 from typing import Dict, Any
-from vaultspeed_sdk.client import Client, UserPasswordAuthentication
+from vaultspeed_sdk.client import Client
 from vaultspeed_sdk.database_link import (
     DatabaseLink,
     DatabaseLinkTypes,
@@ -12,7 +12,6 @@ from vaultspeed_sdk.database_link import (
     create_database_link
 )
 from vaultspeed_sdk.models.metadata.database_type import DatabaseTypes
-from auth import prompt_credentials, save_credentials
 
 
 def create_database_link_from_data(client: Client, db_link_data: Dict[str, Any]) -> bool:
@@ -99,29 +98,4 @@ def import_database_links_from_yaml(client: Client, filename: str):
     print(f"  - Skipped: {skipped}")
     print(f"  - Failed: {failed}")
 
-
-def main():
-    # Get credentials using the same authentication flow
-    base_url, username, password, should_save, profile_name = prompt_credentials()
-    
-    # Initialize VaultSpeed SDK client
-    print("\n🔄 Connecting to VaultSpeed...")
-    auth = UserPasswordAuthentication(api_url=base_url, username=username, password=password)
-    client = Client(base_url=base_url, auth=auth)
-    print("✓ Connected successfully")
-    
-    if should_save:
-        save_credentials(base_url, username, password, profile_name)
-    
-    # Import from YAML
-    filename = input("\nEnter YAML filename to import (default: database_links.yaml): ").strip() or "database_links.yaml"
-    
-    print(f"\n📥 Importing database links from {filename}...")
-    import_database_links_from_yaml(client, filename)
-    
-    print("\n✅ Import complete!")
-
-
-if __name__ == "__main__":
-    main()
 

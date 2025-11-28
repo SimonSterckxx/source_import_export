@@ -6,15 +6,15 @@ Main menu for exporting and importing VaultSpeed projects and sources
 
 import sys
 from pathlib import Path
-from auth import prompt_credentials, save_credentials
+from src.vaultspeed_tools.auth import prompt_credentials, save_credentials
 from vaultspeed_sdk.client import Client, UserPasswordAuthentication
 from vaultspeed_sdk.project import Project, get_projects
 from vaultspeed_sdk.source.source import Source, get_sources
 from vaultspeed_sdk.system import System
 
-# Import functions from existing scripts
-from export_sources import export_project_and_sources_to_yaml
-from import_sources import import_project, import_sources
+# Import functions from refactored modules
+from src.vaultspeed_tools.exporters.sources import export_project_and_sources_to_yaml
+from src.vaultspeed_tools.importers.sources import import_project, import_sources
 
 
 def clear_screen():

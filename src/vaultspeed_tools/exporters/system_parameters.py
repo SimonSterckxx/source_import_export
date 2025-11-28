@@ -3,9 +3,7 @@
 
 import yaml
 from typing import Dict, Any
-from vaultspeed_sdk.client import Client, UserPasswordAuthentication
 from vaultspeed_sdk.system import System
-from auth import prompt_credentials, save_credentials
 
 
 def export_system_parameters_to_yaml(system: System, filename: str):
@@ -51,30 +49,4 @@ def export_system_parameters_to_yaml(system: System, filename: str):
     print(f"\n✓ Exported to {filename}:")
     print(f"  - {total_params} parameter(s) ({changed_params} modified from defaults)")
 
-
-def main():
-    # Get credentials using the same authentication flow
-    base_url, username, password, should_save, profile_name = prompt_credentials()
-    
-    # Initialize VaultSpeed SDK client
-    print("\n🔄 Connecting to VaultSpeed...")
-    auth = UserPasswordAuthentication(api_url=base_url, username=username, password=password)
-    client = Client(base_url=base_url, auth=auth)
-    system = System(client)
-    print("✓ Connected successfully")
-    
-    if should_save:
-        save_credentials(base_url, username, password, profile_name)
-    
-    # Export system parameters
-    print(f"\n⏳ Fetching system parameters...")
-    filename = "system_parameters.yaml"
-    print(f"\n📝 Exporting system parameters...")
-    export_system_parameters_to_yaml(system, filename)
-    
-    print("\n✅ Export complete!")
-
-
-if __name__ == "__main__":
-    main()
 
