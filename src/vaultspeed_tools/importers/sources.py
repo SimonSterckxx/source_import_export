@@ -1501,8 +1501,28 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
                 patterns_converted += len(source_data['name_removal_patterns'])
         
         log(f"✓ Converted {patterns_converted} pattern(s) to {case_mode}CASE")
+        
+        # Convert SCHEMA_ parameters in source parameters
+        log(f"  Converting SCHEMA_ parameters to {case_mode}CASE...")
+        schema_params_converted = 0
+        for source_data in sources_data:
+            if source_data.get('parameters'):
+                for param in source_data['parameters']:
+                    param_name = param.get('parameter_name', '')
+                    if param_name.startswith('SCHEMA_'):
+                        old_value = param.get('parameter_value', '')
+                        if old_value and isinstance(old_value, str):
+                            new_value = convert_pattern_case(old_value, case_mode)
+                            if new_value != old_value:
+                                param['parameter_value'] = new_value
+                                schema_params_converted += 1
+                                log(f"    '{param_name}': '{old_value}' → '{new_value}'")
+        
+        if schema_params_converted > 0:
+            log(f"✓ Converted {schema_params_converted} SCHEMA_ parameter(s) to {case_mode}CASE")
     else:
         log(f"  Patterns will be imported as-is (EXACT case matching)")
+        log(f"  SCHEMA_ parameters will be imported as-is (EXACT case matching)")
     
     # Ask user about duplicate handling
     duplicates = [src for src in sources_data if src['source_name'] in existing_source_names]
