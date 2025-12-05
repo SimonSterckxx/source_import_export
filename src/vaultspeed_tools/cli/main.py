@@ -6,6 +6,7 @@ Main menu for exporting and importing VaultSpeed projects and sources
 
 import sys
 from pathlib import Path
+from typing import List
 from src.vaultspeed_tools.auth import prompt_credentials, save_credentials
 from vaultspeed_sdk.client import Client, UserPasswordAuthentication
 from vaultspeed_sdk.project import Project, get_projects
@@ -27,6 +28,74 @@ def print_header(title: str):
     print("\n" + "=" * 60)
     print(title.center(60))
     print("=" * 60 + "\n")
+
+
+def get_release_selection(sources: List[Source], client: Client) -> str:
+    """Ask user which release(s) to export
+    
+    Args:
+        sources: List of sources to check for releases
+        client: VaultSpeed client
+        
+    Returns:
+        str: 'last', 'all', or specific release number as string
+    """
+    from vaultspeed_sdk.source.release import get_source_releases
+    
+    # Get releases from first source to show available options
+    if not sources:
+        return 'last'
+    
+    try:
+        first_source = sources[0]
+        releases = get_source_releases(client, first_source.identifier)
+        
+        if not releases:
+            print("\n⚠️  No releases found, will use default behavior")
+            return 'last'
+        
+        print(f"\nAvailable releases in '{first_source.name}':")
+        for release in releases:
+            status = []
+            if release.saved:
+                status.append("saved")
+            if release.locked:
+                status.append("locked")
+            if release.hidden:
+                status.append("hidden")
+            status_str = f" ({', '.join(status)})" if status else ""
+            print(f"  {release.number}. {release.comment or 'No comment'}{status_str}")
+        
+        print("\nRelease Selection Options:")
+        print("  • Enter 'last' to export only the most recent release (default)")
+        print("  • Enter 'all' to export all releases")
+        print(f"  • Enter a specific number (1-{len(releases)}) to export that release only")
+        
+        selection = input("\nWhich release(s) to export? [last]: ").strip().lower()
+        
+        if not selection:
+            return 'last'
+        
+        if selection in ['last', 'all']:
+            return selection
+        
+        # Try to parse as number
+        try:
+            release_num = int(selection)
+            if 1 <= release_num <= len(releases):
+                return str(release_num)
+            else:
+                print(f"⚠️  Release number out of range, using 'last'")
+                return 'last'
+        except ValueError:
+            print(f"⚠️  Invalid input, using 'last'")
+            return 'last'
+            
+    except Exception as e:
+        print(f"⚠️  Could not fetch releases: {e}")
+        print("  Using default 'last' release")
+        return 'last'
+
 
 
 def show_main_menu():
@@ -111,13 +180,17 @@ def export_full_project(client: Client):
         
         print(f"✓ Found {len(sources)} source(s)")
         
+        # Ask which release(s) to export
+        release_selection = get_release_selection(sources, client)
+        print(f"✓ Will export release(s): {release_selection}")
+        
         # Prepare file naming
         project_name_safe = selected_project.name.replace(' ', '_').replace('/', '_')
         yaml_filename = f"project_{project_name_safe}.yaml"
         
         # Export project and all source data to YAML
         print(f"\n⏳ Exporting project and sources to YAML...")
-        export_project_and_sources_to_yaml(selected_project, sources, yaml_filename)
+        export_project_and_sources_to_yaml(selected_project, sources, yaml_filename, release_selection=release_selection)
         
         print(f"\n{'='*60}")
         print("EXPORT COMPLETE")
@@ -207,13 +280,17 @@ def export_single_source(client: Client):
         
         selected_source = sources[source_idx]
         
+        # Ask which release(s) to export
+        release_selection = get_release_selection([selected_source], client)
+        print(f"✓ Will export release(s): {release_selection}")
+        
         # Prepare file naming
         source_name_safe = selected_source.name.replace(' ', '_').replace('/', '_')
         yaml_filename = f"source_{source_name_safe}.yaml"
         
         # Export single source (without project parameters)
         print(f"\n⏳ Exporting source '{selected_source.name}' to YAML...")
-        export_project_and_sources_to_yaml(selected_project, [selected_source], yaml_filename, include_project_parameters=False)
+        export_project_and_sources_to_yaml(selected_project, [selected_source], yaml_filename, include_project_parameters=False, release_selection=release_selection)
         
         print(f"\n{'='*60}")
         print("EXPORT COMPLETE")

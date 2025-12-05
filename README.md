@@ -57,7 +57,7 @@ The CLI will guide you through:
 #### Export Full Project
 ```bash
 python vaultspeed-cli.py
-# Select option 1, then choose your project
+# Select option 1, then choose your project and release selection
 ```
 
 This exports:
@@ -67,23 +67,34 @@ This exports:
 - Source parameters and configurations
 - Database links
 - Object and attribute metadata
-- Releases with signature objects
+- Selected release(s) with signature objects
 - Hub and satellite configurations
 - Relationships (foreign keys)
 - Object splits
+
+**Release Selection Options:**
+- **last** (default): Export only the most recent release
+- **all**: Export all releases from the source
+- **Specific number** (e.g., `1`, `3`): Export only that specific release
 
 Output: `project_<project_name>.yaml`
 
 #### Export Single Source
 ```bash
 python vaultspeed-cli.py
-# Select option 2, then choose your project and source
+# Select option 2, then choose your project, source, and release selection
 ```
 
 This exports:
 - Project name and description only (no parameters)
 - Single source with all metadata
 - All configurations for that source
+- Selected release(s) based on your choice
+
+**Release Selection Options:**
+- **last** (default): Export only the most recent release
+- **all**: Export all releases from the source
+- **Specific number** (e.g., `1`, `3`): Export only that specific release
 
 Output: `source_<source_name>.yaml`
 
@@ -151,7 +162,14 @@ projects = get_projects(client)
 project = projects[0]
 sources = get_sources(client, project.identifier)
 
+# Export with default (last release only)
 export_project_and_sources_to_yaml(project, sources, "my_export.yaml")
+
+# Export all releases
+export_project_and_sources_to_yaml(project, sources, "my_export_all.yaml", release_selection='all')
+
+# Export specific release (e.g., release #3)
+export_project_and_sources_to_yaml(project, sources, "my_export_r3.yaml", release_selection='3')
 
 # Import a project
 from vaultspeed_sdk.system import System

@@ -15,7 +15,7 @@ def log(msg):
         print(msg)
 
 
-def export_project_and_sources_to_yaml(project: Project, sources: List[Source], filename: str, include_project_parameters: bool = True):
+def export_project_and_sources_to_yaml(project: Project, sources: List[Source], filename: str, include_project_parameters: bool = True, release_selection: str = 'last'):
     """Export project metadata, parameters, and all source data to a single YAML file
     
     Args:
@@ -23,6 +23,7 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
         sources: List of sources to export
         filename: Output YAML filename
         include_project_parameters: If False, only exports project name/description (useful for single source exports)
+        release_selection: Which release(s) to export - 'last', 'all', or a specific release number (e.g., '1' or '3')
     """
     
     export_data = {
@@ -190,35 +191,59 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
             log(f"    ⚠️  Could not fetch objects: {e}")
             selected_object_names = []
         
-        # Export only the last release
+        # Export releases based on release_selection parameter
         try:
             releases = get_source_releases(source._client, source.identifier)
             if releases:
-                # Get the last release (most recent)
-                last_release = releases[-1]
-                release_info = {
-                    'number': last_release.number,
-                    'comment': last_release.comment,
-                    'date': last_release.date.isoformat() if last_release.date else None,
-                    'saved': last_release.saved,
-                    'locked': last_release.locked,
-                    'hidden': last_release.hidden,
-                    'selected_objects': selected_object_names.copy(),
-                    'signature_objects': [],
-                    'hubs': [],
-                    'satellite_splits': [] 
-                }
+                # Determine which releases to export
+                releases_to_export = []
+                
+                if release_selection == 'all':
+                    releases_to_export = releases
+                    log(f"    ℹ️  Exporting all {len(releases)} release(s)")
+                elif release_selection == 'last':
+                    releases_to_export = [releases[-1]]
+                    log(f"    ℹ️  Exporting last release only (#{releases[-1].number})")
+                else:
+                    # Try to parse as specific release number
+                    try:
+                        release_num = int(release_selection)
+                        matching_release = next((r for r in releases if r.number == release_num), None)
+                        if matching_release:
+                            releases_to_export = [matching_release]
+                            log(f"    ℹ️  Exporting release #{release_num}")
+                        else:
+                            log(f"    ⚠️  Release #{release_num} not found, falling back to last release")
+                            releases_to_export = [releases[-1]]
+                    except ValueError:
+                        log(f"    ⚠️  Invalid release selection '{release_selection}', falling back to last release")
+                        releases_to_export = [releases[-1]]
+                
+                # Export each selected release
+                for release in releases_to_export:
+                    release_info = {
+                        'number': release.number,
+                        'comment': release.comment,
+                        'date': release.date.isoformat() if release.date else None,
+                        'saved': release.saved,
+                        'locked': release.locked,
+                        'hidden': release.hidden,
+                        'selected_objects': selected_object_names.copy(),
+                        'signature_objects': [],
+                        'hubs': [],
+                        'satellite_splits': [] 
+                    }
                 
                 # Export signature objects (SourceObjects with object_type)
                 try:
-                    log(f"    ⏳ Fetching signature objects from release {last_release.number}...")
+                    log(f"    ⏳ Fetching signature objects from release {release.number}...")
                     
                     try:
-                        signature_objects = last_release.objects
+                        signature_objects = release.objects
                     except (AttributeError, Exception):
                         log(f"    ℹ️  Trying alternative method to fetch objects...")
                         try:
-                            signature_objects = get_objects(source._client, last_release.identifier)
+                            signature_objects = get_objects(source._client, release.identifier)
                         except Exception as e2:
                             raise Exception(f"Could not fetch objects: {e2}")
                     
@@ -328,10 +353,10 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
                     log(f"    ℹ️  Continuing without signature objects for this release")
                 
                 # Export hub information (single/multi master)
-                if last_release.saved or last_release.locked:
+                if release.saved or release.locked:
                     try:
-                        log(f"    ⏳ Fetching hub information from release {last_release.number}...")
-                        hubs = last_release.hubs
+                        log(f"    ⏳ Fetching hub information from release {release.number}...")
+                        hubs = release.hubs
                         
                         for hub in hubs.values():
                             hub_type_value = hub.hub_type.value if hasattr(hub.hub_type, 'value') else str(hub.hub_type)
@@ -348,10 +373,10 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
                         log(f"    ℹ️  This may happen if the Data Vault model is not available")
                 
                 # Export satellite splits
-                if last_release.saved or last_release.locked:
+                if release.saved or release.locked:
                     try:
-                        log(f"    ⏳ Fetching satellite splits from release {last_release.number}...")
-                        satellites = last_release.sats
+                        log(f"    ⏳ Fetching satellite splits from release {release.number}...")
+                        satellites = release.sats
                         
                         for sat in satellites.values():
                             # Get splits for this satellite
@@ -390,9 +415,9 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
                         error_msg = str(e)
                         log(f"    ⚠️  Could not fetch satellites: {error_msg}")
                         log(f"    ℹ️  This may happen if the Data Vault model is not available")
-                
-                source_data['releases'].append(release_info)
-                total_releases += 1
+                    
+                    source_data['releases'].append(release_info)
+                    total_releases += 1
         except Exception as e:
             log(f"    ⚠️  Could not fetch releases: {e}")
         
