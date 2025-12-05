@@ -1419,10 +1419,10 @@ def import_sources(client: Client, yaml_file: str, target_project: Project = Non
         if not has_parameters:
             # Single source import - auto-select or create project with matching name
             log(f"\n🔍 Looking for existing project '{project_name}'...")
-            matching_project = next((p for p in projects if p.name == project_name), None)
+            matching_project = next((p for p in projects if p.name.lower() == project_name.lower()), None)
             
             if matching_project:
-                log(f"✓ Found existing project '{project_name}' - using it automatically")
+                log(f"✓ Found existing project '{matching_project.name}' - using it automatically")
                 target_project = matching_project
             else:
                 log(f"✓ No existing project found - creating new project '{project_name}'...")
