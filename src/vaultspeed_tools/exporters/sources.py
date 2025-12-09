@@ -205,18 +205,12 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
                     releases_to_export = [releases[-1]]
                     log(f"    ℹ️  Exporting last release only (#{releases[-1].number})")
                 else:
-                    # Try to parse as specific release number
-                    try:
-                        release_num = int(release_selection)
-                        matching_release = next((r for r in releases if r.number == release_num), None)
-                        if matching_release:
-                            releases_to_export = [matching_release]
-                            log(f"    ℹ️  Exporting release #{release_num}")
-                        else:
-                            log(f"    ⚠️  Release #{release_num} not found, falling back to last release")
-                            releases_to_export = [releases[-1]]
-                    except ValueError:
-                        log(f"    ⚠️  Invalid release selection '{release_selection}', falling back to last release")
+                    matching_release = next((r for r in releases if str(r.number) == release_selection), None)
+                    if matching_release:
+                        releases_to_export = [matching_release]
+                        log(f"    ℹ️  Exporting release #{release_selection}")
+                    else:
+                        log(f"    ⚠️  Release #{release_selection} not found, falling back to last release")
                         releases_to_export = [releases[-1]]
                 
                 # Export each selected release
@@ -234,187 +228,187 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
                         'satellite_splits': [] 
                     }
                 
-                # Export signature objects (SourceObjects with object_type)
-                try:
-                    log(f"    ⏳ Fetching signature objects from release {release.number}...")
-                    
+                    # Export signature objects (SourceObjects with object_type)
                     try:
-                        signature_objects = release.objects
-                    except (AttributeError, Exception):
-                        log(f"    ℹ️  Trying alternative method to fetch objects...")
+                        log(f"    ⏳ Fetching signature objects from release {release.number}...")
+                        
                         try:
-                            signature_objects = get_objects(source._client, release.identifier)
-                        except Exception as e2:
-                            raise Exception(f"Could not fetch objects: {e2}")
-                    
-                    # Process the signature objects
-                    for sig_obj in signature_objects:
-                        # Export all objects (enabled and disabled)
-                        obj_type_value = sig_obj.object_type.value if hasattr(sig_obj.object_type, 'value') else str(sig_obj.object_type)
-                        cdc_type_value = sig_obj.cdc_type.value if hasattr(sig_obj.cdc_type, 'value') else str(sig_obj.cdc_type)
-                        
-                        obj_data = {
-                            'name': sig_obj.name,
-                            'full_name': sig_obj.name,  # Object name in source
-                            'short_name': sig_obj.short_name,
-                            'abbreviated_name': sig_obj.abbreviated_name,
-                            'object_type': obj_type_value,  # Signature Object type (Hub and Satellite, etc.)
-                            'cdc_type': cdc_type_value,  # CDC type
-                            'comment': sig_obj.comment,
-                            'multi_active': sig_obj.multi_active,
-                            'enabled': sig_obj.enabled,  # Whether object is enabled
-                            'ignored': not sig_obj.enabled,  # Whether object is ignored (inverse of enabled)
-                            'disabled_reason': sig_obj.disabled_reason if hasattr(sig_obj, 'disabled_reason') else '',  # Ignore reason
-                            'is_split': False,  # Track if this is a split object
-                            'split_info': None,  # Will contain split details if this is a split
-                            'attributes': [],  # Will contain attribute information with key properties
-                            'relationships': []  # Will contain foreign key relationships
-                        }
-                        
-                        # Export attributes with their key properties
-                        try:
-                            attributes = sig_obj.attributes
-                            for attr in attributes:
-                                attr_data = {
-                                    'name': attr.name,
-                                    'short_name': attr.short_name if hasattr(attr, 'short_name') else attr.name,
-                                    'abbreviated_name': attr.abbreviated_name if hasattr(attr, 'abbreviated_name') else attr.name,
-                                    'data_type': attr.data_type if hasattr(attr, 'data_type') else None,
-                                    'data_length': attr.data_length if hasattr(attr, 'data_length') else None,
-                                    'data_scale': attr.data_scale if hasattr(attr, 'data_scale') else None,
-                                    'nullable': attr.nullable if hasattr(attr, 'nullable') else True,
-                                    'primary_key': attr.primary_key if hasattr(attr, 'primary_key') else False,
-                                    'business_key': attr.business_key if hasattr(attr, 'business_key') else False,
-                                    'universal_identifier': attr.universal_identifier if hasattr(attr, 'universal_identifier') else False,
-                                    'non_historic': attr.non_historic if hasattr(attr, 'non_historic') else False,
-                                    'mass_storage': attr.mass_storage if hasattr(attr, 'mass_storage') else False,
-                                    'unique_key': attr.unique_key if hasattr(attr, 'unique_key') else False,
-                                    'subsequence_attribute': attr.subsequence_attribute if hasattr(attr, 'subsequence_attribute') else False,
-                                    'modification_attribute': attr.modification_attribute if hasattr(attr, 'modification_attribute') else False,
-                                    'unique_identifier': attr.unique_identifier if hasattr(attr, 'unique_identifier') else False,
-                                    'selected': attr.selected if hasattr(attr, 'selected') else True
-                                }
-                                obj_data['attributes'].append(attr_data)
-                        except Exception as attr_err:
-                            log(f"      ⚠️  Could not fetch attributes for '{sig_obj.name}': {attr_err}")
-                        
-                        # Export relationships (foreign keys)
-                        try:
-                            relationships = sig_obj.relationships
-                            for rel in relationships:
-                                rel_data = {
-                                    'name': rel.name,
-                                    'ref_object_name': rel.ref_object_name,
-                                    'ref_constraint_name': rel.ref_constraint_name,
-                                    'enabled': rel.enabled,
-                                    'driving_key': rel.driving_key,
-                                    'attributes': []
-                                }
-                                # Export relationship attributes (the attribute pairs)
-                                for rel_attr in rel.attributes:
-                                    rel_data['attributes'].append({
-                                        'from_attribute': rel_attr.attribute_name,
-                                        'to_attribute': rel_attr.ref_attribute_name,
-                                        'order': rel_attr.order
-                                    })
-                                obj_data['relationships'].append(rel_data)
-                        except Exception as rel_err:
-                            log(f"      ⚠️  Could not fetch relationships for '{sig_obj.name}': {rel_err}")
-                        
-                        # Check if this is a split object
-                        if hasattr(sig_obj, '_split_id') and sig_obj._split_id and sig_obj._split_id != 'ORIGINAL':
-                            obj_data['is_split'] = True
-                            obj_data['split_info'] = {
-                                'split_id': sig_obj._split_id,
-                                'parent_table_name': None,  # Will need to find the parent
-                                'auto_sync_constraints': sig_obj._auto_sync_constraints if hasattr(sig_obj, '_auto_sync_constraints') else False,
-                                'auto_sync_referencing_constraints': sig_obj._auto_sync_referencing_constraints if hasattr(sig_obj, '_auto_sync_referencing_constraints') else False,
-                                'auto_sync_attributes': sig_obj._auto_sync_attributes if hasattr(sig_obj, '_auto_sync_attributes') else False,
-                                'deduplicate_data_on_load': sig_obj._deduplicate_data_on_load if hasattr(sig_obj, '_deduplicate_data_on_load') else False,
-                                'filter_expression': sig_obj._filter_expression if hasattr(sig_obj, '_filter_expression') else ''
-                            }
-                            # Find parent object name
-                            parent_obj = next((obj for obj in signature_objects if obj.identifier == sig_obj._parent_table_identifier), None)
-                            if parent_obj:
-                                obj_data['split_info']['parent_table_name'] = parent_obj.name
-                        
-                        release_info['signature_objects'].append(obj_data)
-                    
-                    # Count object splits
-                    object_splits_count = sum(1 for obj in release_info['signature_objects'] if obj.get('is_split'))
-                    
-                    total_signature_objects += len(release_info['signature_objects'])
-                    total_object_splits += object_splits_count
-                    log(f"    ✓ Exported {len(release_info['signature_objects'])} signature object(s) ({object_splits_count} splits)")
-                    
-                except Exception as e:
-                    error_msg = str(e)
-                    log(f"    ⚠️  Could not fetch signature objects: {error_msg}")
-                    log(f"    ℹ️  Continuing without signature objects for this release")
-                
-                # Export hub information (single/multi master)
-                if release.saved or release.locked:
-                    try:
-                        log(f"    ⏳ Fetching hub information from release {release.number}...")
-                        hubs = release.hubs
-                        
-                        for hub in hubs.values():
-                            hub_type_value = hub.hub_type.value if hasattr(hub.hub_type, 'value') else str(hub.hub_type)
-                            release_info['hubs'].append({
-                                'name': hub.name,
-                                'hub_type': hub_type_value
-                            })
-                        
-                        total_hubs += len(release_info['hubs'])
-                        log(f"    ✓ Exported {len(release_info['hubs'])} hub(s)")
-                    except Exception as e:
-                        error_msg = str(e)
-                        log(f"    ⚠️  Could not fetch hubs: {error_msg}")
-                        log(f"    ℹ️  This may happen if the Data Vault model is not available")
-                
-                # Export satellite splits
-                if release.saved or release.locked:
-                    try:
-                        log(f"    ⏳ Fetching satellite splits from release {release.number}...")
-                        satellites = release.sats
-                        
-                        for sat in satellites.values():
-                            # Get splits for this satellite
+                            signature_objects = release.objects
+                        except (AttributeError, Exception):
+                            log(f"    ℹ️  Trying alternative method to fetch objects...")
                             try:
-                                splits = sat.splits
-                                if not splits:
-                                    continue
-                                
-                                all_split_attrs = []
-                                try:
-                                    response = source._client.get(
-                                        url=f"source/release/{sat._source_release_id}/sat/{sat._base_id}/split-attributes"
-                                    )
-                                    if response and response.status_code == 200:
-                                        all_split_attrs = response.json()
-                                except Exception as e:
-                                    log(f"      ⚠️  Could not fetch split attributes for satellite {sat.name}: {e}")
-                                
-                                for split in splits.values():
-                                    # Filter attributes for this specific split
-                                    split_attrs = [attr for attr in all_split_attrs if attr.get('tab_src_dv_split_id') == split.identifier]
-                                    split_attributes = [attr.get('column_name') for attr in split_attrs if attr.get('column_name')]
-                                    
-                                    release_info['satellite_splits'].append({
-                                        'satellite_name': sat.name,
-                                        'split_name': split.name,
-                                        'split_attributes': split_attributes
-                                    })
-                            except Exception as split_err:
-                                log(f"      ⚠️  Could not fetch splits for satellite {sat.name}: {split_err}")
+                                signature_objects = get_objects(source._client, release.identifier)
+                            except Exception as e2:
+                                raise Exception(f"Could not fetch objects: {e2}")
                         
-                        if release_info['satellite_splits']:
-                            total_sat_splits += len(release_info['satellite_splits'])
-                            log(f"    ✓ Exported {len(release_info['satellite_splits'])} satellite split(s)")
+                        # Process the signature objects
+                        for sig_obj in signature_objects:
+                            # Export all objects (enabled and disabled)
+                            obj_type_value = sig_obj.object_type.value if hasattr(sig_obj.object_type, 'value') else str(sig_obj.object_type)
+                            cdc_type_value = sig_obj.cdc_type.value if hasattr(sig_obj.cdc_type, 'value') else str(sig_obj.cdc_type)
+                            
+                            obj_data = {
+                                'name': sig_obj.name,
+                                'full_name': sig_obj.name,  # Object name in source
+                                'short_name': sig_obj.short_name,
+                                'abbreviated_name': sig_obj.abbreviated_name,
+                                'object_type': obj_type_value,  # Signature Object type (Hub and Satellite, etc.)
+                                'cdc_type': cdc_type_value,  # CDC type
+                                'comment': sig_obj.comment,
+                                'multi_active': sig_obj.multi_active,
+                                'enabled': sig_obj.enabled,  # Whether object is enabled
+                                'ignored': not sig_obj.enabled,  # Whether object is ignored (inverse of enabled)
+                                'disabled_reason': sig_obj.disabled_reason if hasattr(sig_obj, 'disabled_reason') else '',  # Ignore reason
+                                'is_split': False,  # Track if this is a split object
+                                'split_info': None,  # Will contain split details if this is a split
+                                'attributes': [],  # Will contain attribute information with key properties
+                                'relationships': []  # Will contain foreign key relationships
+                            }
+                            
+                            # Export attributes with their key properties
+                            try:
+                                attributes = sig_obj.attributes
+                                for attr in attributes:
+                                    attr_data = {
+                                        'name': attr.name,
+                                        'short_name': attr.short_name if hasattr(attr, 'short_name') else attr.name,
+                                        'abbreviated_name': attr.abbreviated_name if hasattr(attr, 'abbreviated_name') else attr.name,
+                                        'data_type': attr.data_type if hasattr(attr, 'data_type') else None,
+                                        'data_length': attr.data_length if hasattr(attr, 'data_length') else None,
+                                        'data_scale': attr.data_scale if hasattr(attr, 'data_scale') else None,
+                                        'nullable': attr.nullable if hasattr(attr, 'nullable') else True,
+                                        'primary_key': attr.primary_key if hasattr(attr, 'primary_key') else False,
+                                        'business_key': attr.business_key if hasattr(attr, 'business_key') else False,
+                                        'universal_identifier': attr.universal_identifier if hasattr(attr, 'universal_identifier') else False,
+                                        'non_historic': attr.non_historic if hasattr(attr, 'non_historic') else False,
+                                        'mass_storage': attr.mass_storage if hasattr(attr, 'mass_storage') else False,
+                                        'unique_key': attr.unique_key if hasattr(attr, 'unique_key') else False,
+                                        'subsequence_attribute': attr.subsequence_attribute if hasattr(attr, 'subsequence_attribute') else False,
+                                        'modification_attribute': attr.modification_attribute if hasattr(attr, 'modification_attribute') else False,
+                                        'unique_identifier': attr.unique_identifier if hasattr(attr, 'unique_identifier') else False,
+                                        'selected': attr.selected if hasattr(attr, 'selected') else True
+                                    }
+                                    obj_data['attributes'].append(attr_data)
+                            except Exception as attr_err:
+                                log(f"      ⚠️  Could not fetch attributes for '{sig_obj.name}': {attr_err}")
+                            
+                            # Export relationships (foreign keys)
+                            try:
+                                relationships = sig_obj.relationships
+                                for rel in relationships:
+                                    rel_data = {
+                                        'name': rel.name,
+                                        'ref_object_name': rel.ref_object_name,
+                                        'ref_constraint_name': rel.ref_constraint_name,
+                                        'enabled': rel.enabled,
+                                        'driving_key': rel.driving_key,
+                                        'attributes': []
+                                    }
+                                    # Export relationship attributes (the attribute pairs)
+                                    for rel_attr in rel.attributes:
+                                        rel_data['attributes'].append({
+                                            'from_attribute': rel_attr.attribute_name,
+                                            'to_attribute': rel_attr.ref_attribute_name,
+                                            'order': rel_attr.order
+                                        })
+                                    obj_data['relationships'].append(rel_data)
+                            except Exception as rel_err:
+                                log(f"      ⚠️  Could not fetch relationships for '{sig_obj.name}': {rel_err}")
+                            
+                            # Check if this is a split object
+                            if hasattr(sig_obj, '_split_id') and sig_obj._split_id and sig_obj._split_id != 'ORIGINAL':
+                                obj_data['is_split'] = True
+                                obj_data['split_info'] = {
+                                    'split_id': sig_obj._split_id,
+                                    'parent_table_name': None,  # Will need to find the parent
+                                    'auto_sync_constraints': sig_obj._auto_sync_constraints if hasattr(sig_obj, '_auto_sync_constraints') else False,
+                                    'auto_sync_referencing_constraints': sig_obj._auto_sync_referencing_constraints if hasattr(sig_obj, '_auto_sync_referencing_constraints') else False,
+                                    'auto_sync_attributes': sig_obj._auto_sync_attributes if hasattr(sig_obj, '_auto_sync_attributes') else False,
+                                    'deduplicate_data_on_load': sig_obj._deduplicate_data_on_load if hasattr(sig_obj, '_deduplicate_data_on_load') else False,
+                                    'filter_expression': sig_obj._filter_expression if hasattr(sig_obj, '_filter_expression') else ''
+                                }
+                                # Find parent object name
+                                parent_obj = next((obj for obj in signature_objects if obj.identifier == sig_obj._parent_table_identifier), None)
+                                if parent_obj:
+                                    obj_data['split_info']['parent_table_name'] = parent_obj.name
+                            
+                            release_info['signature_objects'].append(obj_data)
+                        
+                        # Count object splits
+                        object_splits_count = sum(1 for obj in release_info['signature_objects'] if obj.get('is_split'))
+                        
+                        total_signature_objects += len(release_info['signature_objects'])
+                        total_object_splits += object_splits_count
+                        log(f"    ✓ Exported {len(release_info['signature_objects'])} signature object(s) ({object_splits_count} splits)")
+                        
                     except Exception as e:
                         error_msg = str(e)
-                        log(f"    ⚠️  Could not fetch satellites: {error_msg}")
-                        log(f"    ℹ️  This may happen if the Data Vault model is not available")
+                        log(f"    ⚠️  Could not fetch signature objects: {error_msg}")
+                        log(f"    ℹ️  Continuing without signature objects for this release")
+                    
+                    # Export hub information (single/multi master)
+                    if release.saved or release.locked:
+                        try:
+                            log(f"    ⏳ Fetching hub information from release {release.number}...")
+                            hubs = release.hubs
+                            
+                            for hub in hubs.values():
+                                hub_type_value = hub.hub_type.value if hasattr(hub.hub_type, 'value') else str(hub.hub_type)
+                                release_info['hubs'].append({
+                                    'name': hub.name,
+                                    'hub_type': hub_type_value
+                                })
+                            
+                            total_hubs += len(release_info['hubs'])
+                            log(f"    ✓ Exported {len(release_info['hubs'])} hub(s)")
+                        except Exception as e:
+                            error_msg = str(e)
+                            log(f"    ⚠️  Could not fetch hubs: {error_msg}")
+                            log(f"    ℹ️  This may happen if the Data Vault model is not available")
+                    
+                    # Export satellite splits
+                    if release.saved or release.locked:
+                        try:
+                            log(f"    ⏳ Fetching satellite splits from release {release.number}...")
+                            satellites = release.sats
+                            
+                            for sat in satellites.values():
+                                # Get splits for this satellite
+                                try:
+                                    splits = sat.splits
+                                    if not splits:
+                                        continue
+                                    
+                                    all_split_attrs = []
+                                    try:
+                                        response = source._client.get(
+                                            url=f"source/release/{sat._source_release_id}/sat/{sat._base_id}/split-attributes"
+                                        )
+                                        if response and response.status_code == 200:
+                                            all_split_attrs = response.json()
+                                    except Exception as e:
+                                        log(f"      ⚠️  Could not fetch split attributes for satellite {sat.name}: {e}")
+                                    
+                                    for split in splits.values():
+                                        # Filter attributes for this specific split
+                                        split_attrs = [attr for attr in all_split_attrs if attr.get('tab_src_dv_split_id') == split.identifier]
+                                        split_attributes = [attr.get('column_name') for attr in split_attrs if attr.get('column_name')]
+                                        
+                                        release_info['satellite_splits'].append({
+                                            'satellite_name': sat.name,
+                                            'split_name': split.name,
+                                            'split_attributes': split_attributes
+                                        })
+                                except Exception as split_err:
+                                    log(f"      ⚠️  Could not fetch splits for satellite {sat.name}: {split_err}")
+                            
+                            if release_info['satellite_splits']:
+                                total_sat_splits += len(release_info['satellite_splits'])
+                                log(f"    ✓ Exported {len(release_info['satellite_splits'])} satellite split(s)")
+                        except Exception as e:
+                            error_msg = str(e)
+                            log(f"    ⚠️  Could not fetch satellites: {error_msg}")
+                            log(f"    ℹ️  This may happen if the Data Vault model is not available")
                     
                     source_data['releases'].append(release_info)
                     total_releases += 1
@@ -445,6 +439,3 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
     print(f"    - {total_object_splits} object split(s)")
     print(f"    - {total_hubs} hub(s) with master types")
     print(f"    - {total_sat_splits} satellite split(s)")
-
-
-

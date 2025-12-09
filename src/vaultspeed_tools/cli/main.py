@@ -66,29 +66,30 @@ def get_release_selection(sources: List[Source], client: Client) -> str:
             status_str = f" ({', '.join(status)})" if status else ""
             print(f"  {release.number}. {release.comment or 'No comment'}{status_str}")
         
+        release_numbers = [r.number for r in releases]
+        release_number_strs = {str(r.number): r.number for r in releases}
+        min_release = min(release_numbers)
+        max_release = max(release_numbers)
+        
         print("\nRelease Selection Options:")
         print("  • Enter 'last' to export only the most recent release (default)")
         print("  • Enter 'all' to export all releases")
-        print(f"  • Enter a specific number (1-{len(releases)}) to export that release only")
+        print(f"  • Enter a release number (e.g., {min_release} to {max_release}) to export that release only")
         
-        selection = input("\nWhich release(s) to export? [last]: ").strip().lower()
+        selection = input("\nWhich release(s) to export? [last]: ").strip()
         
         if not selection:
             return 'last'
         
-        if selection in ['last', 'all']:
-            return selection
+        if selection.lower() in ['last', 'all']:
+            return selection.lower()
         
-        # Try to parse as number
-        try:
-            release_num = int(selection)
-            if 1 <= release_num <= len(releases):
-                return str(release_num)
-            else:
-                print(f"⚠️  Release number out of range, using 'last'")
-                return 'last'
-        except ValueError:
-            print(f"⚠️  Invalid input, using 'last'")
+        # Check if this release number exists
+        if selection in release_number_strs:
+            return selection
+        else:
+            print(f"⚠️  Release '{selection}' not found. Available: {', '.join(str(r) for r in release_numbers)}")
+            print(f"⚠️  Using 'last' instead")
             return 'last'
             
     except Exception as e:
