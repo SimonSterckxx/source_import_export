@@ -7,12 +7,30 @@ from vaultspeed_sdk.source.objects import get_source_objects, fetch_source_objec
 from vaultspeed_sdk.source.object import get_objects
 
 # Logging control - set to False to show only final summaries
-VERBOSE = False
+VERBOSE = True
 
 def log(msg):
     """Print intermediate progress messages only if VERBOSE is True"""
     if VERBOSE:
         print(msg)
+
+
+def _read_domain_id_from_api(source: Source) -> Any:
+    """``Source`` in the SDK has no ``domain_id`` field; read it from the same API record used on PATCH."""
+    try:
+        r = source._client.get(url=f"source/{source.identifier}")
+        if r.status_code != 200:
+            return None
+        raw = r.json()
+        if not isinstance(raw, dict):
+            return None
+        if "domain_id" in raw:
+            return raw.get("domain_id")
+        if "domainId" in raw:
+            return raw.get("domainId")
+    except Exception as e:
+        log(f"    ⚠️  Could not read domain_id from API: {e}")
+    return None
 
 
 def export_project_and_sources_to_yaml(project: Project, sources: List[Source], filename: str, include_project_parameters: bool = True, release_selection: str = 'last'):
@@ -111,6 +129,7 @@ def export_project_and_sources_to_yaml(project: Project, sources: List[Source], 
                 'releases': [],
                 'objects': [],
             }
+            source_data["domain_id"] = _read_domain_id_from_api(source)
         except Exception as e:
             log(f"    ❌ Failed to read source properties: {e}")
             log(f"    ⏭️  Skipping this source")

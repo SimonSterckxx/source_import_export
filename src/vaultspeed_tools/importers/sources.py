@@ -1,6 +1,9 @@
 import yaml
 import csv
+import re
+from contextlib import contextmanager
 from typing import Dict, List, Tuple, Any
+
 from vaultspeed_sdk.client import Client
 from vaultspeed_sdk.project import Project, get_projects, create_project
 from vaultspeed_sdk.source.source import Source, get_sources
@@ -21,6 +24,112 @@ def log(msg):
     """Print intermediate progress messages only if VERBOSE is True"""
     if VERBOSE:
         print(msg)
+
+
+def _url_is_project_source_create(url: str) -> bool:
+    """SDK posts to ``project/{id}/source`` (relative URL, no leading slash)."""
+    if not url:
+        return False
+    u = url if isinstance(url, str) else str(url)
+    u = u.rstrip("/")
+    return bool(re.search(r"(?:^|/)project/[^/]+/source$", u, re.IGNORECASE))
+
+
+def _json_is_sdk_source_create_body(body: dict) -> bool:
+    """Payload shape from ``vaultspeed_sdk.source.source.create_source``."""
+    if not isinstance(body, dict):
+        return False
+    keys = body.keys()
+    return (
+        "src_name" in keys
+        and "project_id" in keys
+        and "src_type_id" in keys
+        and "database_type_id" in keys
+    )
+
+
+def _url_is_source_record(url: str) -> bool:
+    """SDK patches ``source/{src_id}`` (e.g. ``build_flag``) relative to API root."""
+    if not url:
+        return False
+    u = url if isinstance(url, str) else str(url)
+    u = u.rstrip("/")
+    return bool(re.search(r"(?:^|/)source/[^/]+$", u, re.IGNORECASE))
+
+
+def _json_is_sdk_source_patch_body(body: dict) -> bool:
+    """Payload from ``Source._update_property`` (PATCH), which omits ``domain_id``."""
+    if not isinstance(body, dict):
+        return False
+    keys = body.keys()
+    return (
+        "src_name" in keys
+        and "cdc_id" in keys
+        and "build_flag" in keys
+        and "database_link_id" in keys
+    )
+
+
+@contextmanager
+def _ensure_domain_id_on_source_create(client: Client, domain_id: Any = None):
+    """API requires ``domain_id`` on source POST/PATCH bodies; SDK omits it. Patch ``Client.request``.
+
+    Covers ``POST project/{{id}}/source`` (create) and ``PATCH source/{{id}}`` (e.g. ``build_flag``).
+    ``domain_id`` should match export YAML; omit or null when not used.
+    """
+    orig_request = client.request
+
+    def request_with_domain_id(url, method, params=None, data=None, files=None, timeout=None, json_input=None, headers=None):
+        if not isinstance(json_input, dict):
+            return orig_request(
+                url,
+                method,
+                params=params,
+                data=data,
+                files=files,
+                timeout=timeout,
+                json_input=json_input,
+                headers=headers,
+            )
+        if "domain_id" in json_input or "domainId" in json_input:
+            return orig_request(
+                url,
+                method,
+                params=params,
+                data=data,
+                files=files,
+                timeout=timeout,
+                json_input=json_input,
+                headers=headers,
+            )
+
+        m = str(method).upper() if method else ""
+        u = url if isinstance(url, str) else str(url)
+        inject = False
+        if m == "POST" and (_url_is_project_source_create(u) or _json_is_sdk_source_create_body(json_input)):
+            inject = True
+        elif m == "PATCH" and (_url_is_source_record(u) or _json_is_sdk_source_patch_body(json_input)):
+            inject = True
+
+        if inject:
+            json_input = {**json_input, "domain_id": domain_id}
+
+        return orig_request(
+            url,
+            method,
+            params=params,
+            data=data,
+            files=files,
+            timeout=timeout,
+            json_input=json_input,
+            headers=headers,
+        )
+
+    client.request = request_with_domain_id  # type: ignore[method-assign]
+    try:
+        yield
+    finally:
+        client.request = orig_request  # type: ignore[method-assign]
 
 
 def get_object_names_case_sensitive(system: System) -> str:
@@ -252,26 +361,25 @@ def create_source_from_data(client: Client, project: Project, source_data: Dict,
     if not database_type:
         raise ValueError(f"Invalid database type: {source_data['database_type']}")
     
-    # Create source (database_link can be None for file-based sources)
-    source = project.create_source(
-        name=source_data['source_name'],
-        short_name=source_data['short_name'],
-        bk_name=source_data['bk_name'],
-        record_name=source_data['record_name'],
-        physical_schema=source_data['physical_schema'],
-        cdc_type=cdc_type,
-        database_link=db_link,
-        src_type=src_type,
-        database_type=database_type
-    )
-    
-    # Set build_flag
-    build_flag = source_data.get('build_flag', True)
-    if isinstance(build_flag, str):
-        source.build_flag = build_flag.lower() != 'false'
-    else:
-        source.build_flag = bool(build_flag)
-    
+    # Create source and apply build_flag (PATCH) — API requires domain_id on both; SDK omits it.
+    with _ensure_domain_id_on_source_create(project._client, source_data.get("domain_id")):
+        source = project.create_source(
+            name=source_data['source_name'],
+            short_name=source_data['short_name'],
+            bk_name=source_data['bk_name'],
+            record_name=source_data['record_name'],
+            physical_schema=source_data['physical_schema'],
+            cdc_type=cdc_type,
+            database_link=db_link,
+            src_type=src_type,
+            database_type=database_type
+        )
+        build_flag = source_data.get('build_flag', True)
+        if isinstance(build_flag, str):
+            source.build_flag = build_flag.lower() != 'false'
+        else:
+            source.build_flag = bool(build_flag)
+
     return source
 
 
